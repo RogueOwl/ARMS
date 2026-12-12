@@ -55,3 +55,11 @@ Password hashing (`arms/auth.py`) is PBKDF2-HMAC-SHA256 via stdlib `hashlib`/`se
 ## Data location
 
 Default DB path is `~/.local/share/arms/arms.db` (`db.DEFAULT_DB_PATH`), overridable via `--db-path` or the `ARMS_DB_PATH` env var (wired up in `arms/app.py:main`). `db.connect()` creates parent directories and runs the full `SCHEMA` script with `CREATE TABLE IF NOT EXISTS` on every startup, so there's no separate migration step yet — schema changes mean editing `SCHEMA` directly.
+
+## Debian packaging
+
+`scripts/build-deb.sh` builds `dist/arms-tui_<version>_<arch>.deb` by running a Debian container (via Docker/Podman — whichever is found first) that creates a private venv at `/usr/lib/arms-tui/venv` (`python3 -m venv --copies`, so the interpreter is a real copy, not a symlink that'd break on relocation), `pip install`s this project into it, and writes a thin `/usr/bin/arms` wrapper that execs that venv's `python -m arms`. Metadata comes from `packaging/control.in` (placeholders `__VERSION__`/`__ARCH__`, substituted via `sed`) and `packaging/copyright`; `VERSION` is read from `pyproject.toml` on the host before entering the container. The package declares `Depends: python3 (>= 3.9)` only — Textual is bundled, not an apt dependency — so it installs on stock Debian without needing `python3-textual` to exist in the archive.
+
+This is why `[tool.setuptools.package-data] arms = ["app.tcss"]` exists in `pyproject.toml`: a non-editable `pip install` (which is what happens inside the venv the .deb ships) drops non-`.py` files unless they're declared as package data. An editable dev install (`pip install -e .`) masks this because it symlinks back to the source tree, so if ARMS ever gains another non-Python data file, it must be added to that `package-data` list or the packaged app will throw `StylesheetError`/similar at runtime despite dev and `pytest` working fine.
+
+When changing packaging, validate inside a container rather than trusting `dpkg-deb --build` succeeding — a build can produce a structurally valid `.deb` that still fails to run for reasons like the one above. The pattern that caught it: install the `.deb` in a clean `debian:stable` container, then drive the *installed* venv's `arms.app.ArmsApp` through `app.run_test()` (same Pilot technique as `tests/test_smoke.py`) rather than just `import`-checking it.

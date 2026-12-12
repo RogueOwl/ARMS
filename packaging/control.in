@@ -1,0 +1,14 @@
+Package: arms-tui
+Version: __VERSION__
+Section: utils
+Priority: optional
+Architecture: __ARCH__
+Depends: python3 (>= 3.9)
+Maintainer: RogueOwl <rogueowl2751@proton.me>
+Homepage: https://github.com/RogueOwl/ARMS
+Description: Arms Room Management System - terminal UI for tracking arms room equipment
+ ARMS tracks arms room equipment by serial number: check-out/check-in
+ history, maintenance/service records, and a borrower roster, all through
+ a terminal UI. Ships its own private virtual environment under
+ /usr/lib/arms-tui, so no extra Python packages need to be installed
+ system-wide.

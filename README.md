@@ -16,6 +16,30 @@ GUI libraries required.
 
 ## Install
 
+### From a .deb (recommended for a Debian arms room box)
+
+```bash
+sudo apt install ./arms-tui_<version>_<arch>.deb
+```
+
+The package bundles its own private virtualenv under `/usr/lib/arms-tui`
+(including Textual), so it has no `python3-textual`-style dependency on
+Debian's repos - just `python3 (>= 3.9)`, which is already on the system.
+It installs a single `arms` command on your `PATH` and removes cleanly via
+`sudo apt remove arms-tui`.
+
+To build the `.deb` yourself (requires Docker or Podman, used to build and
+package inside a real Debian container so the bundled interpreter is
+ABI-matched to a Debian system):
+
+```bash
+./scripts/build-deb.sh
+```
+
+The built package lands in `dist/`.
+
+### From source
+
 ```bash
 sudo apt install python3-venv   # if not already present
 python3 -m venv .venv
@@ -28,7 +52,8 @@ into a local virtual environment.
 ## Run
 
 ```bash
-.venv/bin/arms
+arms                 # if installed via the .deb
+.venv/bin/arms        # if installed from source into a venv
 ```
 
 The first time you run ARMS, you'll be prompted to create the first

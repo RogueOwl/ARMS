@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Build a self-contained .deb for ARMS: a private venv (Textual + arms)
+# under /usr/lib/arms-tui, with a thin /usr/bin/arms launcher. Built and
+# packaged inside a Debian container so dpkg-deb and the venv's copied
+# interpreter are ABI-matched to a real Debian system.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DIST_DIR="$REPO_ROOT/dist"
+BUILD_IMAGE="${ARMS_DEB_BUILD_IMAGE:-debian:stable}"
+
+if command -v docker >/dev/null 2>&1; then
+    RUNTIME=docker
+elif command -v podman >/dev/null 2>&1; then
+    RUNTIME=podman
+else
+    echo "error: need docker or podman to build the .deb" >&2
+    exit 1
+fi
+
+VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])" 2>/dev/null \
+    || "$REPO_ROOT/.venv/bin/python" -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+
+mkdir -p "$DIST_DIR"
+
+"$RUNTIME" run --rm \
+    -v "$REPO_ROOT:/src:ro" \
+    -v "$DIST_DIR:/out" \
+    -e VERSION="$VERSION" \
+    "$BUILD_IMAGE" \
+    bash -euc '
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends python3 python3-venv python3-pip >/dev/null
+
+        ARCH="$(dpkg --print-architecture)"
+        PKGROOT="/build/pkgroot"
+        VENV_DIR="$PKGROOT/usr/lib/arms-tui/venv"
+
+        mkdir -p "$PKGROOT/usr/bin" "$PKGROOT/usr/share/doc/arms-tui" "$PKGROOT/DEBIAN"
+
+        # Copy the source into a writable dir: pip builds in-tree for local
+        # paths and needs to write arms_tui.egg-info next to pyproject.toml,
+        # but /src is mounted read-only.
+        cp -r /src /build/src
+        rm -rf /build/src/.git /build/src/.venv /build/src/dist /build/src/*.egg-info
+
+        python3 -m venv --copies "$VENV_DIR"
+        "$VENV_DIR/bin/pip" install --no-cache-dir --quiet /build/src
+
+        # Keep the package small: drop bytecode caches and pip itself (not needed at runtime).
+        find "$VENV_DIR" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+        "$VENV_DIR/bin/pip" uninstall -y --quiet pip setuptools wheel || true
+
+        cat > "$PKGROOT/usr/bin/arms" <<EOF
+#!/bin/sh
+exec /usr/lib/arms-tui/venv/bin/python -m arms "\$@"
+EOF
+        chmod 755 "$PKGROOT/usr/bin/arms"
+
+        install -m 644 /src/packaging/copyright "$PKGROOT/usr/share/doc/arms-tui/copyright"
+
+        sed -e "s/__VERSION__/$VERSION/" -e "s/__ARCH__/$ARCH/" \
+            /src/packaging/control.in > "$PKGROOT/DEBIAN/control"
+
+        DEB_PATH="/out/arms-tui_${VERSION}_${ARCH}.deb"
+        dpkg-deb --build --root-owner-group "$PKGROOT" "$DEB_PATH"
+        chown --reference=/out "$DEB_PATH"
+        echo "Built: $DEB_PATH"
+    '
+
+echo "Done. See $DIST_DIR/"
