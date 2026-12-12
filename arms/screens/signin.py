@@ -1,4 +1,4 @@
-"""Sign-in screen: return a signed-out item."""
+"""Sign-in screen: return a signed-out weapon."""
 
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ class SignInScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
-            yield Static("Select a signed-out item below, then record its return.", classes="stats")
+            yield Static("Select a signed-out weapon below, then record its return.", classes="stats")
             yield DataTable(id="signouts_table", cursor_type="row")
             with Vertical(classes="form-box"):
+                yield Input(placeholder="Signed in at (YYYY-MM-DD HH:MM:SS)", id="signed_in_at")
                 yield Input(placeholder="Condition at sign-in", id="condition_in")
                 yield Input(placeholder="Notes (optional)", id="notes")
                 with Horizontal():
@@ -33,6 +34,7 @@ class SignInScreen(Screen):
     def on_mount(self) -> None:
         table = self.query_one("#signouts_table", DataTable)
         table.add_columns("ID", "Serial", "Nomenclature", "Personnel", "Signed Out At")
+        self.query_one("#signed_in_at", Input).value = db.now_str()
         self._reload()
 
     def on_screen_resume(self) -> None:
@@ -64,18 +66,20 @@ class SignInScreen(Screen):
         signout_id = self._selected_signout_id()
         error = self.query_one("#error", Label)
         if signout_id is None:
-            error.update("Select a signed-out item to sign in.")
+            error.update("Select a signed-out weapon to sign in.")
             return
 
+        signed_in_at = self.query_one("#signed_in_at", Input).value.strip() or db.now_str()
         condition_in = self.query_one("#condition_in", Input).value.strip()
         notes = self.query_one("#notes", Input).value.strip()
         send_to_maintenance = self.query_one("#send_to_maintenance", Switch).value
 
         db.close_signout(
-            self.app.conn, signout_id, self.app.current_user["id"],
+            self.app.conn, signout_id, self.app.current_user["id"], signed_in_at,
             condition_in, notes, send_to_maintenance,
         )
         self._reload()
+        self.query_one("#signed_in_at", Input).value = db.now_str()
         self.query_one("#condition_in", Input).value = ""
         self.query_one("#notes", Input).value = ""
         self.query_one("#send_to_maintenance", Switch).value = False

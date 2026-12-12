@@ -1,4 +1,4 @@
-"""Item history screen: sign-out and service record timeline for one item."""
+"""Weapon history screen: sign-out and service record timeline for one weapon."""
 
 from __future__ import annotations
 
@@ -40,9 +40,9 @@ class HistoryScreen(Screen):
         self._reload()
 
     def _reload(self) -> None:
-        item = db.get_item(self.app.conn, self.item_id)
+        weapon = db.get_weapon(self.app.conn, self.item_id)
         self.query_one("#title", Static).update(
-            f"History - {item['nomenclature']} (Serial {item['serial_number']})"
+            f"History - {weapon['nomenclature']} (Serial {weapon['serial_number']})"
         )
 
         optics = db.get_optics_for_item(self.app.conn, self.item_id)

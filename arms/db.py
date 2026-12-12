@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 DEFAULT_DB_PATH = Path.home() / ".local" / "share" / "arms" / "arms.db"
@@ -25,11 +26,10 @@ CREATE TABLE IF NOT EXISTS personnel (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS items (
+CREATE TABLE IF NOT EXISTS weapons (
     id INTEGER PRIMARY KEY,
     serial_number TEXT NOT NULL UNIQUE,
     nomenclature TEXT NOT NULL,
-    category TEXT,
     status TEXT NOT NULL DEFAULT 'in_arms_room',
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -39,14 +39,14 @@ CREATE TABLE IF NOT EXISTS optics (
     id INTEGER PRIMARY KEY,
     serial_number TEXT NOT NULL UNIQUE,
     optic_type TEXT NOT NULL,
-    assigned_item_id INTEGER REFERENCES items(id),
+    assigned_item_id INTEGER REFERENCES weapons(id),
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS signouts (
     id INTEGER PRIMARY KEY,
-    item_id INTEGER NOT NULL REFERENCES items(id),
+    item_id INTEGER NOT NULL REFERENCES weapons(id),
     personnel_id INTEGER NOT NULL REFERENCES personnel(id),
     signed_out_by INTEGER NOT NULL REFERENCES users(id),
     signed_out_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS signouts (
 
 CREATE TABLE IF NOT EXISTS service_records (
     id INTEGER PRIMARY KEY,
-    item_id INTEGER NOT NULL REFERENCES items(id),
+    item_id INTEGER NOT NULL REFERENCES weapons(id),
     opened_at TEXT NOT NULL DEFAULT (datetime('now')),
     closed_at TEXT,
     logged_by INTEGER NOT NULL REFERENCES users(id),
@@ -78,9 +78,16 @@ CREATE INDEX IF NOT EXISTS idx_optics_assigned ON optics(assigned_item_id);
 """
 
 
+def now_str() -> str:
+    """Local-time timestamp in the same format used throughout the schema, so
+    manually back-dated entries and default pre-filled values are consistent."""
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
     """Upgrade pre-rename databases in place: borrowers->personnel (unit->section),
-    checkouts->signouts (borrower_id->personnel_id, checked_*->signed_*)."""
+    checkouts->signouts (borrower_id->personnel_id, checked_*->signed_*),
+    items->weapons (category dropped)."""
     tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
     if "borrowers" in tables and "personnel" not in tables:
@@ -88,6 +95,12 @@ def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(personnel)")}
         if "unit" in columns:
             conn.execute("ALTER TABLE personnel RENAME COLUMN unit TO section")
+
+    if "items" in tables and "weapons" not in tables:
+        conn.execute("ALTER TABLE items RENAME TO weapons")
+        # category is no longer used (optics are tracked separately; everything
+        # else is assumed to be a weapon) - left in place, unused, rather than
+        # dropped, to avoid relying on SQLite's newer DROP COLUMN support.
 
     if "checkouts" in tables and "signouts" not in tables:
         conn.execute("ALTER TABLE checkouts RENAME TO signouts")
@@ -177,42 +190,42 @@ def update_personnel(conn, personnel_id: int, full_name: str, rank: str, section
     conn.commit()
 
 
-# -- items --------------------------------------------------------------------
+# -- weapons --------------------------------------------------------------------
 
-def create_item(conn, serial_number: str, nomenclature: str, category: str = "", notes: str = "") -> int:
+def create_weapon(conn, serial_number: str, nomenclature: str, notes: str = "") -> int:
     cur = conn.execute(
-        "INSERT INTO items (serial_number, nomenclature, category, notes) VALUES (?, ?, ?, ?)",
-        (serial_number, nomenclature, category, notes),
+        "INSERT INTO weapons (serial_number, nomenclature, notes) VALUES (?, ?, ?)",
+        (serial_number, nomenclature, notes),
     )
     conn.commit()
     return cur.lastrowid
 
 
-def list_items(conn, status: str | None = None):
+def list_weapons(conn, status: str | None = None):
     if status:
         return conn.execute(
-            "SELECT * FROM items WHERE status = ? ORDER BY nomenclature, serial_number", (status,)
+            "SELECT * FROM weapons WHERE status = ? ORDER BY nomenclature, serial_number", (status,)
         ).fetchall()
-    return conn.execute("SELECT * FROM items ORDER BY nomenclature, serial_number").fetchall()
+    return conn.execute("SELECT * FROM weapons ORDER BY nomenclature, serial_number").fetchall()
 
 
-def get_item(conn, item_id: int):
-    return conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+def get_weapon(conn, weapon_id: int):
+    return conn.execute("SELECT * FROM weapons WHERE id = ?", (weapon_id,)).fetchone()
 
 
-def get_item_by_serial(conn, serial_number: str):
-    return conn.execute("SELECT * FROM items WHERE serial_number = ?", (serial_number,)).fetchone()
+def get_weapon_by_serial(conn, serial_number: str):
+    return conn.execute("SELECT * FROM weapons WHERE serial_number = ?", (serial_number,)).fetchone()
 
 
-def set_item_status(conn, item_id: int, status: str) -> None:
-    conn.execute("UPDATE items SET status = ? WHERE id = ?", (status, item_id))
+def set_weapon_status(conn, weapon_id: int, status: str) -> None:
+    conn.execute("UPDATE weapons SET status = ? WHERE id = ?", (status, weapon_id))
     conn.commit()
 
 
-def update_item(conn, item_id: int, nomenclature: str, category: str, notes: str) -> None:
+def update_weapon(conn, weapon_id: int, nomenclature: str, notes: str) -> None:
     conn.execute(
-        "UPDATE items SET nomenclature = ?, category = ?, notes = ? WHERE id = ?",
-        (nomenclature, category, notes, item_id),
+        "UPDATE weapons SET nomenclature = ?, notes = ? WHERE id = ?",
+        (nomenclature, notes, weapon_id),
     )
     conn.commit()
 
@@ -238,21 +251,21 @@ def get_optic(conn, optic_id: int):
 
 def list_optics(conn):
     return conn.execute(
-        """SELECT o.*, i.serial_number AS item_serial, i.nomenclature AS item_nomenclature
+        """SELECT o.*, w.serial_number AS item_serial, w.nomenclature AS item_nomenclature
            FROM optics o
-           LEFT JOIN items i ON i.id = o.assigned_item_id
+           LEFT JOIN weapons w ON w.id = o.assigned_item_id
            ORDER BY o.optic_type, o.serial_number"""
     ).fetchall()
 
 
-def get_optics_for_item(conn, item_id: int):
+def get_optics_for_item(conn, weapon_id: int):
     return conn.execute(
-        "SELECT * FROM optics WHERE assigned_item_id = ? ORDER BY optic_type, serial_number", (item_id,)
+        "SELECT * FROM optics WHERE assigned_item_id = ? ORDER BY optic_type, serial_number", (weapon_id,)
     ).fetchall()
 
 
-def assign_optic(conn, optic_id: int, item_id: int) -> None:
-    conn.execute("UPDATE optics SET assigned_item_id = ? WHERE id = ?", (item_id, optic_id))
+def assign_optic(conn, optic_id: int, weapon_id: int) -> None:
+    conn.execute("UPDATE optics SET assigned_item_id = ? WHERE id = ?", (weapon_id, optic_id))
     conn.commit()
 
 
@@ -264,16 +277,16 @@ def unassign_optic(conn, optic_id: int) -> None:
 # -- signouts ------------------------------------------------------------------
 
 def open_signout(
-    conn, item_id: int, personnel_id: int, signed_out_by: int,
+    conn, item_id: int, personnel_id: int, signed_out_by: int, signed_out_at: str,
     expected_return_at: str | None, condition_out: str, notes: str,
 ) -> int:
     cur = conn.execute(
         """INSERT INTO signouts
-           (item_id, personnel_id, signed_out_by, expected_return_at, condition_out, notes)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (item_id, personnel_id, signed_out_by, expected_return_at, condition_out, notes),
+           (item_id, personnel_id, signed_out_by, signed_out_at, expected_return_at, condition_out, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (item_id, personnel_id, signed_out_by, signed_out_at, expected_return_at, condition_out, notes),
     )
-    set_item_status(conn, item_id, "signed_out")
+    set_weapon_status(conn, item_id, "signed_out")
     conn.commit()
     return cur.lastrowid
 
@@ -286,9 +299,9 @@ def get_open_signout_for_item(conn, item_id: int):
 
 def list_open_signouts(conn):
     return conn.execute(
-        """SELECT s.*, i.serial_number, i.nomenclature, p.full_name AS personnel_name
+        """SELECT s.*, w.serial_number, w.nomenclature, p.full_name AS personnel_name
            FROM signouts s
-           JOIN items i ON i.id = s.item_id
+           JOIN weapons w ON w.id = s.item_id
            JOIN personnel p ON p.id = s.personnel_id
            WHERE s.signed_in_at IS NULL
            ORDER BY s.signed_out_at"""
@@ -296,16 +309,17 @@ def list_open_signouts(conn):
 
 
 def close_signout(
-    conn, signout_id: int, signed_in_by: int, condition_in: str, notes: str, send_to_maintenance: bool
+    conn, signout_id: int, signed_in_by: int, signed_in_at: str,
+    condition_in: str, notes: str, send_to_maintenance: bool,
 ) -> None:
     row = conn.execute("SELECT item_id FROM signouts WHERE id = ?", (signout_id,)).fetchone()
     conn.execute(
         """UPDATE signouts
-           SET signed_in_at = datetime('now'), signed_in_by = ?, condition_in = ?, notes = ?
+           SET signed_in_at = ?, signed_in_by = ?, condition_in = ?, notes = ?
            WHERE id = ?""",
-        (signed_in_by, condition_in, notes, signout_id),
+        (signed_in_at, signed_in_by, condition_in, notes, signout_id),
     )
-    set_item_status(conn, row["item_id"], "in_maintenance" if send_to_maintenance else "in_arms_room")
+    set_weapon_status(conn, row["item_id"], "in_maintenance" if send_to_maintenance else "in_arms_room")
     conn.commit()
 
 
@@ -335,34 +349,36 @@ def item_history(conn, item_id: int):
 
 # -- service records -------------------------------------------------------------
 
-def open_service_record(conn, item_id: int, logged_by: int, description: str, performed_by: str) -> int:
+def open_service_record(
+    conn, item_id: int, logged_by: int, opened_at: str, description: str, performed_by: str
+) -> int:
     cur = conn.execute(
-        """INSERT INTO service_records (item_id, logged_by, description, performed_by)
-           VALUES (?, ?, ?, ?)""",
-        (item_id, logged_by, description, performed_by),
+        """INSERT INTO service_records (item_id, logged_by, opened_at, description, performed_by)
+           VALUES (?, ?, ?, ?, ?)""",
+        (item_id, logged_by, opened_at, description, performed_by),
     )
-    set_item_status(conn, item_id, "in_maintenance")
+    set_weapon_status(conn, item_id, "in_maintenance")
     conn.commit()
     return cur.lastrowid
 
 
 def list_open_service_records(conn):
     return conn.execute(
-        """SELECT s.*, i.serial_number, i.nomenclature
+        """SELECT s.*, w.serial_number, w.nomenclature
            FROM service_records s
-           JOIN items i ON i.id = s.item_id
+           JOIN weapons w ON w.id = s.item_id
            WHERE s.status = 'open'
            ORDER BY s.opened_at"""
     ).fetchall()
 
 
-def close_service_record(conn, record_id: int, closed_by: int, resolution: str) -> None:
+def close_service_record(conn, record_id: int, closed_by: int, closed_at: str, resolution: str) -> None:
     row = conn.execute("SELECT item_id FROM service_records WHERE id = ?", (record_id,)).fetchone()
     conn.execute(
         """UPDATE service_records
-           SET status = 'closed', closed_at = datetime('now'), closed_by = ?, resolution = ?
+           SET status = 'closed', closed_at = ?, closed_by = ?, resolution = ?
            WHERE id = ?""",
-        (closed_by, resolution, record_id),
+        (closed_at, closed_by, resolution, record_id),
     )
-    set_item_status(conn, row["item_id"], "in_arms_room")
+    set_weapon_status(conn, row["item_id"], "in_arms_room")
     conn.commit()

@@ -18,7 +18,7 @@ class DashboardScreen(Screen):
         with Vertical(classes="panel"):
             yield Static(id="summary", classes="stats")
             with Grid(classes="menu-grid"):
-                yield Button("Items", id="items")
+                yield Button("Weapons", id="weapons")
                 yield Button("Sign Out", id="signout")
                 yield Button("Sign In", id="signin")
                 yield Button("Maintenance", id="maintenance")
@@ -36,14 +36,14 @@ class DashboardScreen(Screen):
 
     def _refresh_summary(self) -> None:
         conn = self.app.conn
-        in_room = len(db.list_items(conn, status="in_arms_room"))
-        signed_out = len(db.list_items(conn, status="signed_out"))
-        in_maint = len(db.list_items(conn, status="in_maintenance"))
+        in_room = len(db.list_weapons(conn, status="in_arms_room"))
+        signed_out = len(db.list_weapons(conn, status="signed_out"))
+        in_maint = len(db.list_weapons(conn, status="in_maintenance"))
         total = in_room + signed_out + in_maint
         user = self.app.current_user["username"] if self.app.current_user else "?"
         self.query_one("#summary", Static).update(
             f"Logged in as [b]{user}[/b]\n"
-            f"Total items: {total}  |  In arms room: {in_room}  |  "
+            f"Total weapons: {total}  |  In arms room: {in_room}  |  "
             f"Signed out: {signed_out}  |  In maintenance: {in_maint}"
         )
 
@@ -54,15 +54,15 @@ class DashboardScreen(Screen):
             return
 
         from arms.screens.armorers import ArmorersScreen
-        from arms.screens.items import ItemsScreen
         from arms.screens.maintenance import MaintenanceScreen
         from arms.screens.optics import OpticsScreen
         from arms.screens.personnel import PersonnelScreen
         from arms.screens.signin import SignInScreen
         from arms.screens.signout import SignOutScreen
+        from arms.screens.weapons import WeaponsScreen
 
         screens = {
-            "items": ItemsScreen,
+            "weapons": WeaponsScreen,
             "signout": SignOutScreen,
             "signin": SignInScreen,
             "maintenance": MaintenanceScreen,

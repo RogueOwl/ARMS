@@ -11,10 +11,12 @@ from arms import db
 
 
 class AddOpticModal(ModalScreen[bool]):
+    """Serials are comma-separated; type/notes apply to every serial."""
+
     def compose(self) -> ComposeResult:
         with Vertical(classes="form-box"):
-            yield Static("Add Optic", classes="stats")
-            yield Input(placeholder="Serial number", id="serial")
+            yield Static("Add Optic(s)", classes="stats")
+            yield Input(placeholder="Serial number(s), comma-separated", id="serial")
             yield Input(placeholder="Type (e.g. ACOG, Aimpoint)", id="optic_type")
             yield Input(placeholder="Notes (optional)", id="notes")
             yield Label("", id="error", classes="error")
@@ -26,19 +28,27 @@ class AddOpticModal(ModalScreen[bool]):
         if event.button.id == "cancel":
             self.dismiss(False)
             return
-        serial = self.query_one("#serial", Input).value.strip()
+        serials = [s.strip() for s in self.query_one("#serial", Input).value.split(",") if s.strip()]
         optic_type = self.query_one("#optic_type", Input).value.strip()
         notes = self.query_one("#notes", Input).value.strip()
         error = self.query_one("#error", Label)
 
-        if not serial or not optic_type:
-            error.update("Serial number and type are required.")
+        if not serials:
+            error.update("At least one serial number is required.")
             return
-        if db.get_optic_by_serial(self.app.conn, serial) is not None:
-            error.update(f"Serial '{serial}' already exists.")
+        if not optic_type:
+            error.update("Type is required.")
+            return
+        if len(set(serials)) != len(serials):
+            error.update("Duplicate serial numbers in the list.")
+            return
+        existing = [s for s in serials if db.get_optic_by_serial(self.app.conn, s) is not None]
+        if existing:
+            error.update(f"Already exists: {', '.join(existing)}")
             return
 
-        db.create_optic(self.app.conn, serial, optic_type, notes)
+        for serial in serials:
+            db.create_optic(self.app.conn, serial, optic_type, notes)
         self.dismiss(True)
 
 
@@ -59,8 +69,8 @@ class AssignOpticModal(ModalScreen[bool]):
     def on_mount(self) -> None:
         select = self.query_one("#item", Select)
         options = [
-            (f"{item['serial_number']} - {item['nomenclature']}", item["id"])
-            for item in db.list_items(self.app.conn)
+            (f"{weapon['serial_number']} - {weapon['nomenclature']}", weapon["id"])
+            for weapon in db.list_weapons(self.app.conn)
         ]
         select.set_options(options)
 

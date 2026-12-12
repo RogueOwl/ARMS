@@ -14,6 +14,7 @@ from pathlib import Path
 
 from textual.widgets import DataTable, Input, Select
 
+from arms import db as _db
 from arms.app import ArmsApp
 
 
@@ -34,18 +35,17 @@ async def _run_smoke():
             await pilot.pause()
             assert app.current_user is not None, "login after bootstrap failed"
 
-            # Dashboard -> Items -> Add Item
-            await pilot.click("#items")
+            # Dashboard -> Weapons -> batch-add two weapons at once
+            await pilot.click("#weapons")
             await pilot.pause()
             await pilot.click("#add")
             await pilot.pause()
-            app.screen.query_one("#serial", Input).value = "SN-001"
+            app.screen.query_one("#serial", Input).value = "SN-001, SN-002"
             app.screen.query_one("#nomenclature", Input).value = "M4 Carbine"
-            app.screen.query_one("#category", Input).value = "weapon"
             await pilot.click("#add")
             await pilot.pause()
-            table = app.screen.query_one("#items_table", DataTable)
-            assert table.row_count == 1, f"expected 1 item, got {table.row_count}"
+            table = app.screen.query_one("#weapons_table", DataTable)
+            assert table.row_count == 2, f"expected 2 weapons from batch-add, got {table.row_count}"
 
             # Back to dashboard
             await pilot.click("#back")
@@ -67,24 +67,22 @@ async def _run_smoke():
             app.screen.query_one("#section", Input).value = "1st Platoon"
             await pilot.click("#save")
             await pilot.pause()
-            from arms import db as _db
-
             edited = _db.get_personnel(app.conn, 1)
             assert edited["section"] == "1st Platoon", "personnel edit did not persist"
             await pilot.click("#back")
             await pilot.pause()
 
-            # Optics: add one and assign it to the item
+            # Optics: batch-add two, assign one to a weapon
             await pilot.click("#optics")
             await pilot.pause()
             await pilot.click("#add")
             await pilot.pause()
-            app.screen.query_one("#serial", Input).value = "ACOG-001"
+            app.screen.query_one("#serial", Input).value = "ACOG-001, ACOG-002"
             app.screen.query_one("#optic_type", Input).value = "ACOG"
             await pilot.click("#add")
             await pilot.pause()
             otable = app.screen.query_one("#optics_table", DataTable)
-            assert otable.row_count == 1, f"expected 1 optic, got {otable.row_count}"
+            assert otable.row_count == 2, f"expected 2 optics from batch-add, got {otable.row_count}"
 
             await pilot.click("#assign")
             await pilot.pause()
@@ -96,31 +94,39 @@ async def _run_smoke():
             await pilot.click("#back")
             await pilot.pause()
 
-            # Items screen should now show the assigned optic
-            await pilot.click("#items")
+            # Weapons screen should now show the assigned optic
+            await pilot.click("#weapons")
             await pilot.pause()
-            items_table = app.screen.query_one("#items_table", DataTable)
-            optic_cell = items_table.get_cell_at((0, 5))
-            assert "ACOG-001" in str(optic_cell), f"expected assigned optic in items table, got {optic_cell!r}"
+            weapons_table = app.screen.query_one("#weapons_table", DataTable)
+            optic_cell = weapons_table.get_cell_at((0, 4))
+            assert "ACOG-001" in str(optic_cell), f"expected assigned optic in weapons table, got {optic_cell!r}"
             await pilot.click("#back")
             await pilot.pause()
 
-            # Sign-out flow
+            # Sign-out flow: signed_out_at should be pre-filled, and back-datable
             await pilot.click("#signout")
             await pilot.pause()
-            items_table = app.screen.query_one("#items_table", DataTable)
-            assert items_table.row_count == 1, f"expected 1 available item, got {items_table.row_count}"
+            weapons_table = app.screen.query_one("#weapons_table", DataTable)
+            assert weapons_table.row_count == 2, f"expected 2 available weapons, got {weapons_table.row_count}"
+            signed_out_at_input = app.screen.query_one("#signed_out_at", Input)
+            assert signed_out_at_input.value, "signed_out_at should be pre-filled with the current time"
+            signed_out_at_input.value = "2026-01-01 08:00:00"
             select = app.screen.query_one("#personnel", Select)
             select.value = 1  # personnel id 1
             app.screen.query_one("#condition_out", Input).value = "serviceable"
             await pilot.click("#signout")
             await pilot.pause()
+            open_signout = _db.get_open_signout_for_item(app.conn, 1)
+            assert open_signout["signed_out_at"] == "2026-01-01 08:00:00", "back-dated sign-out did not persist"
 
-            # Sign-in flow
+            # Sign-in flow: signed_in_at should be pre-filled, and back-datable
             await pilot.click("#signin")
             await pilot.pause()
             so_table = app.screen.query_one("#signouts_table", DataTable)
             assert so_table.row_count == 1, f"expected 1 open signout, got {so_table.row_count}"
+            signed_in_at_input = app.screen.query_one("#signed_in_at", Input)
+            assert signed_in_at_input.value, "signed_in_at should be pre-filled with the current time"
+            signed_in_at_input.value = "2026-01-02 09:00:00"
             app.screen.query_one("#condition_in", Input).value = "serviceable"
             await pilot.click("#signin")
             await pilot.pause()
@@ -129,13 +135,16 @@ async def _run_smoke():
             await pilot.click("#back")
             await pilot.pause()
 
-            # Maintenance flow: send item to maintenance then return it
+            # Maintenance flow: back-dated open/close timestamps
             await pilot.click("#maintenance")
             await pilot.pause()
-            mitems_table = app.screen.query_one("#items_table", DataTable)
-            assert mitems_table.row_count == 1
+            mweapons_table = app.screen.query_one("#weapons_table", DataTable)
+            assert mweapons_table.row_count == 2
             await pilot.click("#send")
             await pilot.pause()
+            opened_at_input = app.screen.query_one("#opened_at", Input)
+            assert opened_at_input.value, "opened_at should be pre-filled with the current time"
+            opened_at_input.value = "2026-01-03 10:00:00"
             app.screen.query_one("#description", Input).value = "needs cleaning"
             await pilot.click("#send")
             await pilot.pause()
@@ -144,6 +153,9 @@ async def _run_smoke():
 
             await pilot.click("#return")
             await pilot.pause()
+            closed_at_input = app.screen.query_one("#closed_at", Input)
+            assert closed_at_input.value, "closed_at should be pre-filled with the current time"
+            closed_at_input.value = "2026-01-04 11:00:00"
             app.screen.query_one("#resolution", Input).value = "cleaned and inspected"
             await pilot.click("#close")
             await pilot.pause()
@@ -152,8 +164,8 @@ async def _run_smoke():
             await pilot.click("#back")
             await pilot.pause()
 
-            # History screen
-            await pilot.click("#items")
+            # History screen - also verify the back-dated timestamps actually landed
+            await pilot.click("#weapons")
             await pilot.pause()
             await pilot.click("#history")
             await pilot.pause()
@@ -161,6 +173,10 @@ async def _run_smoke():
             sv_table = app.screen.query_one("#service_history", DataTable)
             assert sh_table.row_count == 1, f"expected 1 signout history row, got {sh_table.row_count}"
             assert sv_table.row_count == 1, f"expected 1 service history row, got {sv_table.row_count}"
+            assert str(sh_table.get_cell_at((0, 1))) == "2026-01-01 08:00:00"
+            assert str(sh_table.get_cell_at((0, 3))) == "2026-01-02 09:00:00"
+            assert str(sv_table.get_cell_at((0, 0))) == "2026-01-03 10:00:00"
+            assert str(sv_table.get_cell_at((0, 3))) == "2026-01-04 11:00:00"
 
             # Logout
             await pilot.click("#back")
