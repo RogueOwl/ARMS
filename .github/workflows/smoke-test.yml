@@ -35,3 +35,20 @@ jobs:
         with:
           name: arms-tui-deb
           path: dist/*.deb
+
+  build-arch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build Arch package
+        run: ./scripts/build-arch.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arms-tui-pkg
+          path: dist/*.pkg.tar.*
