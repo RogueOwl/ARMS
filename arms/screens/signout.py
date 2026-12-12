@@ -22,7 +22,7 @@ class SignOutScreen(Screen):
             with Vertical(classes="form-box"):
                 yield Select([], id="personnel", prompt="Select personnel")
                 yield Button("New Personnel...", id="new_personnel")
-                yield Input(placeholder="Signed out at (YYYY-MM-DD HH:MM:SS)", id="signed_out_at")
+                yield Input(placeholder="Signed out on (YYYY-MM-DD)", id="signed_out_at")
                 yield Input(placeholder="Expected return (optional, e.g. 2026-12-19)", id="expected_return")
                 yield Input(placeholder="Condition at sign-out (e.g. serviceable)", id="condition_out")
                 yield Input(placeholder="Notes (optional)", id="notes")

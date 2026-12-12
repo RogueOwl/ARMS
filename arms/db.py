@@ -80,9 +80,10 @@ CREATE INDEX IF NOT EXISTS idx_optics_assigned ON optics(assigned_item_id);
 
 
 def now_str() -> str:
-    """Local-time timestamp in the same format used throughout the schema, so
-    manually back-dated entries and default pre-filled values are consistent."""
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    """Local-time date (no time-of-day - sign-out/sign-in/maintenance events
+    only track which day they happened) used for both manually back-dated
+    entries and default pre-filled values, so the two stay consistent."""
+    return datetime.now().strftime("%Y-%m-%d")
 
 
 def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:

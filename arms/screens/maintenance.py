@@ -18,7 +18,7 @@ class OpenServiceModal(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="form-box"):
             yield Static(f"Send to Maintenance - {self.weapon_row['serial_number']}", classes="stats")
-            yield Input(placeholder="Opened at (YYYY-MM-DD HH:MM:SS)", id="opened_at")
+            yield Input(placeholder="Opened on (YYYY-MM-DD)", id="opened_at")
             yield Input(placeholder="Description of issue", id="description")
             yield Input(placeholder="Performed by (shop/technician, optional)", id="performed_by")
             yield Label("", id="error", classes="error")
@@ -54,7 +54,7 @@ class CloseServiceModal(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="form-box"):
             yield Static(f"Return to Service - {self.record_row['serial_number']}", classes="stats")
-            yield Input(placeholder="Closed at (YYYY-MM-DD HH:MM:SS)", id="closed_at")
+            yield Input(placeholder="Closed on (YYYY-MM-DD)", id="closed_at")
             yield Input(placeholder="Resolution notes", id="resolution")
             with Horizontal(classes="actions"):
                 yield Button("Return to Service", variant="primary", id="close")

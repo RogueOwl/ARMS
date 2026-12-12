@@ -115,15 +115,15 @@ async def _run_smoke():
             weapons_table = app.screen.query_one("#weapons_table", DataTable)
             assert weapons_table.row_count == 2, f"expected 2 available weapons, got {weapons_table.row_count}"
             signed_out_at_input = app.screen.query_one("#signed_out_at", Input)
-            assert signed_out_at_input.value, "signed_out_at should be pre-filled with the current time"
-            signed_out_at_input.value = "2026-01-01 08:00:00"
+            assert signed_out_at_input.value, "signed_out_at should be pre-filled with the current date"
+            signed_out_at_input.value = "2026-01-01"
             select = app.screen.query_one("#personnel", Select)
             select.value = 1  # personnel id 1
             app.screen.query_one("#condition_out", Input).value = "serviceable"
             await pilot.click("#signout")
             await pilot.pause()
             open_signout = _db.get_open_signout_for_item(app.conn, 1)
-            assert open_signout["signed_out_at"] == "2026-01-01 08:00:00", "back-dated sign-out did not persist"
+            assert open_signout["signed_out_at"] == "2026-01-01", "back-dated sign-out did not persist"
 
             # Sign-in flow: signed_in_at should be pre-filled, and back-datable
             await pilot.click("#signin")
@@ -131,8 +131,8 @@ async def _run_smoke():
             so_table = app.screen.query_one("#signouts_table", DataTable)
             assert so_table.row_count == 1, f"expected 1 open signout, got {so_table.row_count}"
             signed_in_at_input = app.screen.query_one("#signed_in_at", Input)
-            assert signed_in_at_input.value, "signed_in_at should be pre-filled with the current time"
-            signed_in_at_input.value = "2026-01-02 09:00:00"
+            assert signed_in_at_input.value, "signed_in_at should be pre-filled with the current date"
+            signed_in_at_input.value = "2026-01-02"
             app.screen.query_one("#condition_in", Input).value = "serviceable"
             await pilot.click("#signin")
             await pilot.pause()
@@ -149,8 +149,8 @@ async def _run_smoke():
             await pilot.click("#send")
             await pilot.pause()
             opened_at_input = app.screen.query_one("#opened_at", Input)
-            assert opened_at_input.value, "opened_at should be pre-filled with the current time"
-            opened_at_input.value = "2026-01-03 10:00:00"
+            assert opened_at_input.value, "opened_at should be pre-filled with the current date"
+            opened_at_input.value = "2026-01-03"
             app.screen.query_one("#description", Input).value = "needs cleaning"
             await pilot.click("#send")
             await pilot.pause()
@@ -160,8 +160,8 @@ async def _run_smoke():
             await pilot.click("#return")
             await pilot.pause()
             closed_at_input = app.screen.query_one("#closed_at", Input)
-            assert closed_at_input.value, "closed_at should be pre-filled with the current time"
-            closed_at_input.value = "2026-01-04 11:00:00"
+            assert closed_at_input.value, "closed_at should be pre-filled with the current date"
+            closed_at_input.value = "2026-01-04"
             app.screen.query_one("#resolution", Input).value = "cleaned and inspected"
             await pilot.click("#close")
             await pilot.pause()
@@ -179,10 +179,10 @@ async def _run_smoke():
             sv_table = app.screen.query_one("#service_history", DataTable)
             assert sh_table.row_count == 1, f"expected 1 signout history row, got {sh_table.row_count}"
             assert sv_table.row_count == 1, f"expected 1 service history row, got {sv_table.row_count}"
-            assert str(sh_table.get_cell_at((0, 1))) == "2026-01-01 08:00:00"
-            assert str(sh_table.get_cell_at((0, 3))) == "2026-01-02 09:00:00"
-            assert str(sv_table.get_cell_at((0, 0))) == "2026-01-03 10:00:00"
-            assert str(sv_table.get_cell_at((0, 3))) == "2026-01-04 11:00:00"
+            assert str(sh_table.get_cell_at((0, 1))) == "2026-01-01"
+            assert str(sh_table.get_cell_at((0, 3))) == "2026-01-02"
+            assert str(sv_table.get_cell_at((0, 0))) == "2026-01-03"
+            assert str(sv_table.get_cell_at((0, 3))) == "2026-01-04"
 
             # Back to Weapons: edit the serial of weapon 2 (no history)
             await pilot.click("#back")

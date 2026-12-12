@@ -19,7 +19,7 @@ class SignInScreen(Screen):
             yield Static("Select a signed-out weapon below, then record its return.", classes="stats")
             yield DataTable(id="signouts_table", cursor_type="row")
             with Vertical(classes="form-box"):
-                yield Input(placeholder="Signed in at (YYYY-MM-DD HH:MM:SS)", id="signed_in_at")
+                yield Input(placeholder="Signed in on (YYYY-MM-DD)", id="signed_in_at")
                 yield Input(placeholder="Condition at sign-in", id="condition_in")
                 yield Input(placeholder="Notes (optional)", id="notes")
                 with Horizontal():

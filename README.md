@@ -122,11 +122,11 @@ point every login at the same database file so history stays consistent.
   and service record is attributed to the logged-in armorer.
 - **Sign Out / Sign In** - signing a weapon out to a person and back in,
   with condition notes at each end. Signing in can optionally route the
-  weapon straight into maintenance. The sign-out/sign-in timestamp is
-  pre-filled with the current time but editable, for back-dating entries.
+  weapon straight into maintenance. The sign-out/sign-in date is
+  pre-filled with today but editable, for back-dating entries.
 - **Maintenance** - open/close service records against a weapon, with a
   description, who performed the work, and resolution notes. The
-  opened-at/closed-at timestamps are likewise pre-filled but editable.
+  opened/closed dates are likewise pre-filled but editable.
 - **History** - the full sign-out and service timeline for a single
   weapon, for accountability and audits.
 
