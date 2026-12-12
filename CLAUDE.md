@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+ARMS (Arms Room Management System) is a terminal UI, built with Python + Textual, for tracking arms room equipment: items by serial number, check-out/check-in history, and maintenance/service records. It targets headless Linux boxes (no desktop environment) and stores all data in a single local SQLite file.
+
+## Commands
+
+```bash
+# Setup (first time)
+python3 -m venv .venv
+.venv/bin/pip install -e .
+
+# Run
+.venv/bin/arms                       # installed entry point
+.venv/bin/python -m arms             # equivalent, no install needed beyond deps
+.venv/bin/python -m arms --db-path /tmp/test.db   # point at a scratch DB
+
+# There is no configured lint/test tooling (no pytest, no linter config) as of this writing.
+```
+
+There's no automated test suite in the repo. The way this app has been smoke-tested during development is by driving the real `ArmsApp` through Textual's `Pilot` test harness (`app.run_test()`), scripting clicks/input through the actual screens rather than unit-testing pieces in isolation — see the "Testing changes" section below before assuming something works.
+
+## Architecture
+
+**Data flow**: `arms/db.py` is the only module that touches SQLite. It exposes plain functions (not a class/ORM) that take a `sqlite3.Connection` as their first argument — e.g. `db.create_item(conn, ...)`, `db.list_open_checkouts(conn)`. Screens call these functions directly via `self.app.conn`; there is no repository/service layer in between.
+
+**Connection and session state live on the App, not screens**: `ArmsApp` (in `arms/app.py`) owns `self.conn` (the sqlite3 connection, opened once at startup) and `self.current_user` (dict of the logged-in armorer, or `None`). Every screen reaches these via `self.app.conn` / `self.app.current_user`. `ArmsApp.login()` / `ArmsApp.logout()` are the only places `current_user` changes, and they use `switch_screen` to swap to Dashboard/Login respectively.
+
+**Screen navigation**: One module per screen under `arms/screens/`, each a `textual.screen.Screen` subclass. Dashboard (`dashboard.py`) is the hub — it does deferred (function-local) imports of every other screen to avoid import cycles, then `push_screen()`s the right one based on which menu button fired. Sub-screens pop themselves via `self.app.pop_screen()` on a "Back" button and an `escape` binding. On first run (no armorer accounts exist yet), `ArmsApp.on_mount` routes to `BootstrapScreen` instead of `LoginScreen` to create the first account.
+
+**Modals as forms**: Add/edit forms are `ModalScreen[bool]` subclasses living in the *same file* as the screen that uses them (e.g. `AddItemModal`/`EditItemModal` in `items.py`, `AddBorrowerModal` in `borrowers.py`). They're pushed with a result callback (`self.app.push_screen(SomeModal(...), self._on_modal_result)`) and `dismiss(True/False)` to signal whether the caller should reload its table. `CheckoutScreen` imports `AddBorrowerModal` from `borrowers.py` directly (the one cross-screen import) so a borrower can be added inline during checkout.
+
+**Domain model** (see `SCHEMA` in `arms/db.py` for the authoritative version):
+- `items` have a `status` column (`in_arms_room` / `signed_out` / `in_maintenance`) that is the single source of truth for an item's current state — it's updated transactionally alongside `checkouts`/`service_records` rows inside `db.py` functions like `open_checkout`, `close_checkout`, `open_service_record`, `close_service_record`. Screens never set item status directly.
+- `borrowers` (the roster of people who sign equipment out) are intentionally separate from `users` (armorer accounts that log into ARMS itself). Don't conflate them.
+- `checkouts` and `service_records` are append-style history tables (open = `checked_in_at IS NULL` / `status = 'open'`); `db.item_history()` joins both for the per-item History screen.
+
+**Styling**: all screens share one stylesheet, `arms/app.tcss` (`ArmsApp.CSS_PATH`). Classes used across screens: `.panel` (top-level screen body — must be a `VerticalScroll`, not `Vertical`, so content isn't unreachable on small terminals), `.form-box` (modal/form containers), `.menu-grid` (Dashboard's button grid), `.actions` (button rows), `.error` (inline validation labels).
+
+## Known layout gotcha
+
+Textual's `Pilot.click(selector)` clicks at a widget's literal screen coordinates and does **not** auto-scroll — so a widget that's scrolled out of view in a `VerticalScroll` raises `OutOfBounds` even though a real user tabbing to it would have it auto-scroll into view. When testing interactively with Pilot, either size the virtual terminal generously (e.g. `app.run_test(size=(100, 50))`) or focus the widget first instead of clicking it. This already caused one real bug during development (Dashboard buttons stacked in a plain `Vertical` overflowed an 80x24 terminal and were unclickable) — it's why the Dashboard menu is a grid and every other screen's `.panel` is a `VerticalScroll`. Keep new screens consistent with that pattern.
+
+## Auth
+
+Password hashing (`arms/auth.py`) is PBKDF2-HMAC-SHA256 via stdlib `hashlib`/`secrets`/`hmac` only — no third-party crypto dependency. `hash_password` returns `(salt, hash)`; `verify_password` uses `hmac.compare_digest`. Follow this pattern (stdlib-only) if you touch auth.
+
+## Data location
+
+Default DB path is `~/.local/share/arms/arms.db` (`db.DEFAULT_DB_PATH`), overridable via `--db-path` or the `ARMS_DB_PATH` env var (wired up in `arms/app.py:main`). `db.connect()` creates parent directories and runs the full `SCHEMA` script with `CREATE TABLE IF NOT EXISTS` on every startup, so there's no separate migration step yet — schema changes mean editing `SCHEMA` directly.
