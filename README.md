@@ -1,5 +1,7 @@
 # ARMS - Arms Room Management System
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A terminal UI for tracking arms room equipment: items by serial number,
 check-out/check-in history, and maintenance/service records. Runs on any
 Linux machine with Python 3.9+ and a terminal - no desktop environment or
