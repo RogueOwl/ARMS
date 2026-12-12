@@ -34,7 +34,7 @@ class SignOutScreen(Screen):
 
     def on_mount(self) -> None:
         table = self.query_one("#weapons_table", DataTable)
-        table.add_columns("ID", "Serial", "Nomenclature")
+        table.add_columns("Stock #", "Serial", "Nomenclature")
         self.query_one("#signed_out_at", Input).value = db.now_str()
         self._reload_weapons()
         self._reload_personnel()
@@ -48,7 +48,8 @@ class SignOutScreen(Screen):
         table.clear()
         for weapon in db.list_weapons(self.app.conn, status="in_arms_room"):
             table.add_row(
-                str(weapon["id"]), weapon["serial_number"], weapon["nomenclature"], key=str(weapon["id"]),
+                weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
+                key=str(weapon["id"]),
             )
 
     def _reload_personnel(self) -> None:

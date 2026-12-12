@@ -77,10 +77,19 @@ armorer account. After that, armorers log in with a username/password.
 ## Branding
 
 The login and account-creation screens show an ASCII art banner, which
-defaults to an ARMS logo. For unit-specific branding, drop your own
-banner text (any plain text, including your own ASCII art) at
-`~/.config/arms/banner.txt`, or point `ARMS_BANNER_PATH` at a different
-file. If the file doesn't exist, the default banner is shown instead.
+defaults to an ARMS logo. For unit-specific branding, either:
+
+- Use the **Branding** screen from the Dashboard - type or paste your
+  unit's text/ASCII art, Save, and it's live on the login screen
+  immediately (next logout/login, or next launch). Reset clears it back
+  to the default ARMS logo.
+- Or drop your own banner text (any plain text, including your own
+  ASCII art) directly at `~/.config/arms/banner.txt`, or point
+  `ARMS_BANNER_PATH` at a different file. If the file doesn't exist, the
+  default banner is shown instead.
+
+Both do the same thing - the Branding screen just saves to that same
+file for you.
 
 ## Data
 
@@ -145,4 +154,5 @@ The codebase is organized as:
 - `arms/branding.py` - the login/bootstrap ASCII art banner
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
-  signout, signin, maintenance, optics, personnel, armorers, history)
+  signout, signin, maintenance, optics, personnel, armorers, branding,
+  history)

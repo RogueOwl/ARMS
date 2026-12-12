@@ -327,7 +327,7 @@ def get_open_signout_for_item(conn, item_id: int):
 
 def list_open_signouts(conn):
     return conn.execute(
-        """SELECT s.*, w.serial_number, w.nomenclature, p.full_name AS personnel_name
+        """SELECT s.*, w.stock_number, w.serial_number, w.nomenclature, p.full_name AS personnel_name
            FROM signouts s
            JOIN weapons w ON w.id = s.item_id
            JOIN personnel p ON p.id = s.personnel_id
@@ -392,7 +392,7 @@ def open_service_record(
 
 def list_open_service_records(conn):
     return conn.execute(
-        """SELECT s.*, w.serial_number, w.nomenclature
+        """SELECT s.*, w.stock_number, w.serial_number, w.nomenclature
            FROM service_records s
            JOIN weapons w ON w.id = s.item_id
            WHERE s.status = 'open'

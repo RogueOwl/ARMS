@@ -94,9 +94,9 @@ class MaintenanceScreen(Screen):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#weapons_table", DataTable).add_columns("ID", "Serial", "Nomenclature")
+        self.query_one("#weapons_table", DataTable).add_columns("Stock #", "Serial", "Nomenclature")
         self.query_one("#service_table", DataTable).add_columns(
-            "ID", "Serial", "Nomenclature", "Opened At", "Description", "Performed By"
+            "Stock #", "Serial", "Nomenclature", "Opened At", "Description", "Performed By"
         )
         self._reload()
 
@@ -108,14 +108,15 @@ class MaintenanceScreen(Screen):
         weapons_table.clear()
         for weapon in db.list_weapons(self.app.conn, status="in_arms_room"):
             weapons_table.add_row(
-                str(weapon["id"]), weapon["serial_number"], weapon["nomenclature"], key=str(weapon["id"]),
+                weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
+                key=str(weapon["id"]),
             )
 
         service_table = self.query_one("#service_table", DataTable)
         service_table.clear()
         for rec in db.list_open_service_records(self.app.conn):
             service_table.add_row(
-                str(rec["id"]), rec["serial_number"], rec["nomenclature"],
+                rec["stock_number"], rec["serial_number"], rec["nomenclature"],
                 rec["opened_at"], rec["description"], rec["performed_by"] or "",
                 key=str(rec["id"]),
             )

@@ -25,6 +25,16 @@ Screen {
     height: 1;
 }
 
+.status {
+    color: $success;
+    height: 1;
+}
+
+#banner_text {
+    height: 14;
+    margin-bottom: 1;
+}
+
 .menu-grid {
     layout: grid;
     grid-size: 4;

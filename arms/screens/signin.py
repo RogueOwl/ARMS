@@ -33,7 +33,7 @@ class SignInScreen(Screen):
 
     def on_mount(self) -> None:
         table = self.query_one("#signouts_table", DataTable)
-        table.add_columns("ID", "Serial", "Nomenclature", "Personnel", "Signed Out At")
+        table.add_columns("Stock #", "Serial", "Nomenclature", "Personnel", "Signed Out At")
         self.query_one("#signed_in_at", Input).value = db.now_str()
         self._reload()
 
@@ -45,7 +45,7 @@ class SignInScreen(Screen):
         table.clear()
         for s in db.list_open_signouts(self.app.conn):
             table.add_row(
-                str(s["id"]), s["serial_number"], s["nomenclature"],
+                s["stock_number"], s["serial_number"], s["nomenclature"],
                 s["personnel_name"], s["signed_out_at"], key=str(s["id"]),
             )
 

@@ -9,17 +9,30 @@ gotcha" section for why app.run_test() uses a generous terminal size.
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 from pathlib import Path
 
-from textual.widgets import DataTable, Input, Label, Select
+from textual.widgets import DataTable, Input, Label, Select, Static, TextArea
 
+from arms import branding as _branding
 from arms import db as _db
 from arms.app import ArmsApp
 
 
 def test_full_workflow():
-    asyncio.run(_run_smoke())
+    # Redirect the banner file so the Branding screen test below doesn't
+    # write to the real ~/.config/arms/banner.txt on whatever machine runs this.
+    with tempfile.TemporaryDirectory() as banner_tmp:
+        old_banner_path = os.environ.get("ARMS_BANNER_PATH")
+        os.environ["ARMS_BANNER_PATH"] = str(Path(banner_tmp) / "banner.txt")
+        try:
+            asyncio.run(_run_smoke())
+        finally:
+            if old_banner_path is None:
+                os.environ.pop("ARMS_BANNER_PATH", None)
+            else:
+                os.environ["ARMS_BANNER_PATH"] = old_banner_path
 
 
 async def _run_smoke():
@@ -114,6 +127,8 @@ async def _run_smoke():
             await pilot.pause()
             weapons_table = app.screen.query_one("#weapons_table", DataTable)
             assert weapons_table.row_count == 2, f"expected 2 available weapons, got {weapons_table.row_count}"
+            assert str(weapons_table.get_cell_at((0, 0))) == "R005", \
+                "sign-out weapon list should show stock number, not the internal id"
             signed_out_at_input = app.screen.query_one("#signed_out_at", Input)
             assert signed_out_at_input.value, "signed_out_at should be pre-filled with the current date"
             signed_out_at_input.value = "2026-01-01"
@@ -130,6 +145,8 @@ async def _run_smoke():
             await pilot.pause()
             so_table = app.screen.query_one("#signouts_table", DataTable)
             assert so_table.row_count == 1, f"expected 1 open signout, got {so_table.row_count}"
+            assert str(so_table.get_cell_at((0, 0))) == "R005", \
+                "sign-in list should show stock number, not the internal id"
             signed_in_at_input = app.screen.query_one("#signed_in_at", Input)
             assert signed_in_at_input.value, "signed_in_at should be pre-filled with the current date"
             signed_in_at_input.value = "2026-01-02"
@@ -146,6 +163,8 @@ async def _run_smoke():
             await pilot.pause()
             mweapons_table = app.screen.query_one("#weapons_table", DataTable)
             assert mweapons_table.row_count == 2
+            assert str(mweapons_table.get_cell_at((0, 0))) == "R005", \
+                "maintenance weapon list should show stock number, not the internal id"
             await pilot.click("#send")
             await pilot.pause()
             opened_at_input = app.screen.query_one("#opened_at", Input)
@@ -156,6 +175,8 @@ async def _run_smoke():
             await pilot.pause()
             service_table = app.screen.query_one("#service_table", DataTable)
             assert service_table.row_count == 1, f"expected 1 open service record, got {service_table.row_count}"
+            assert str(service_table.get_cell_at((0, 0))) == "R005", \
+                "open service record list should show stock number, not the internal id"
 
             await pilot.click("#return")
             await pilot.pause()
@@ -220,10 +241,39 @@ async def _run_smoke():
             assert weapons_table.row_count == 1, f"expected 1 weapon after delete, got {weapons_table.row_count}"
             assert _db.get_weapon(app.conn, 2) is None, "deleted weapon should be gone"
 
-            # Logout (already back on Weapons from the delete tests above, one
-            # "Back" away from the Dashboard)
+            # Back to Dashboard, then Branding: set a custom banner, confirm
+            # it's saved and shown on the login screen after logout, then
+            # reset it back to the default.
             await pilot.click("#back")
             await pilot.pause()
+            await pilot.click("#branding")
+            await pilot.pause()
+            app.screen.query_one("#banner_text", TextArea).text = "UNIT CUSTOM BANNER"
+            await pilot.click("#save")
+            await pilot.pause()
+            assert _branding.get_custom_banner_text() == "UNIT CUSTOM BANNER", \
+                "custom banner was not saved to disk"
+            await pilot.click("#back")
+            await pilot.pause()
+
+            # Logout - the just-saved custom banner should now show on the
+            # real login screen.
             await pilot.click("#logout")
             await pilot.pause()
             assert app.current_user is None
+            login_banner = app.screen.query_one(".banner", Static)
+            assert "UNIT CUSTOM BANNER" in str(login_banner.content), \
+                "custom banner did not render on the login screen"
+
+            # Log back in, reset the banner back to the default, and confirm
+            # the reset actually removed the custom banner file.
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            await pilot.click("#login")
+            await pilot.pause()
+            await pilot.click("#branding")
+            await pilot.pause()
+            await pilot.click("#reset")
+            await pilot.pause()
+            assert not _branding.get_banner_path().exists(), "reset should delete the custom banner file"
+            assert app.screen.query_one("#banner_text", TextArea).text == ""
