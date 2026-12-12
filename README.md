@@ -3,9 +3,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A terminal UI for tracking arms room equipment: items by serial number,
-check-out/check-in history, and maintenance/service records. Runs on any
-Linux machine with Python 3.9+ and a terminal - no desktop environment or
-GUI libraries required.
+sign-out/sign-in history, optics assigned to weapons, and
+maintenance/service records. Runs on any Linux machine with Python 3.9+
+and a terminal - no desktop environment or GUI libraries required.
 
 ## Requirements
 
@@ -91,19 +91,25 @@ point every login at the same database file so history stays consistent.
 
 ## Concepts
 
-- **Items** - equipment tracked by serial number (weapons, optics, radios,
-  NVGs, etc.), with a nomenclature, category, and status (in arms room /
-  signed out / in maintenance).
-- **Borrowers** - the roster of people who can sign equipment out. This is
-  independent from armorer login accounts.
-- **Armorers** - the people operating ARMS itself. Every check-out,
-  check-in, and service record is attributed to the logged-in armorer.
-- **Check-out / Check-in** - signing an item out to a borrower and back in,
-  with condition notes at each end. Checking in can optionally route the
+- **Items** - equipment tracked by serial number (weapons, radios, NVGs,
+  etc.), with a nomenclature, category, and status (in arms room / signed
+  out / in maintenance).
+- **Optics** - separately serialized gear (ACOGs, Aimpoints, etc.) that can
+  be assigned to a weapon. An item's currently assigned optic(s) show up
+  on the Items screen and in its History.
+- **Personnel** - the roster of people who can sign equipment out (name,
+  rank, section). Independent from armorer login accounts. You can add a
+  person inline from the Sign Out screen if they're not in the roster yet
+  (e.g. signing out a few dozen weapons before the roster's been fully set
+  up) and fill in their rank/section later from the Personnel screen.
+- **Armorers** - the people operating ARMS itself. Every sign-out, sign-in,
+  and service record is attributed to the logged-in armorer.
+- **Sign Out / Sign In** - signing an item out to a person and back in,
+  with condition notes at each end. Signing in can optionally route the
   item straight into maintenance.
 - **Maintenance** - open/close service records against an item, with a
   description, who performed the work, and resolution notes.
-- **History** - the full check-out and service timeline for a single item,
+- **History** - the full sign-out and service timeline for a single item,
   for accountability and audits.
 
 ## Development
@@ -120,4 +126,4 @@ The codebase is organized as:
 - `arms/auth.py` - password hashing for armorer accounts
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, items,
-  checkout, checkin, maintenance, borrowers, armorers, history)
+  signout, signin, maintenance, optics, personnel, armorers, history)

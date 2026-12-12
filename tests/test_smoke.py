@@ -51,40 +51,81 @@ async def _run_smoke():
             await pilot.click("#back")
             await pilot.pause()
 
-            # Add a borrower via Borrowers screen
-            await pilot.click("#borrowers")
+            # Add personnel via Personnel screen, then edit them
+            await pilot.click("#personnel")
             await pilot.pause()
             await pilot.click("#add")
             await pilot.pause()
             app.screen.query_one("#full_name", Input).value = "SPC Smith"
             await pilot.click("#add")
             await pilot.pause()
-            btable = app.screen.query_one("#borrowers_table", DataTable)
-            assert btable.row_count == 1, f"expected 1 borrower, got {btable.row_count}"
+            ptable = app.screen.query_one("#personnel_table", DataTable)
+            assert ptable.row_count == 1, f"expected 1 personnel, got {ptable.row_count}"
+
+            await pilot.click("#edit")
+            await pilot.pause()
+            app.screen.query_one("#section", Input).value = "1st Platoon"
+            await pilot.click("#save")
+            await pilot.pause()
+            from arms import db as _db
+
+            edited = _db.get_personnel(app.conn, 1)
+            assert edited["section"] == "1st Platoon", "personnel edit did not persist"
             await pilot.click("#back")
             await pilot.pause()
 
-            # Checkout flow
-            await pilot.click("#checkout")
+            # Optics: add one and assign it to the item
+            await pilot.click("#optics")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause()
+            app.screen.query_one("#serial", Input).value = "ACOG-001"
+            app.screen.query_one("#optic_type", Input).value = "ACOG"
+            await pilot.click("#add")
+            await pilot.pause()
+            otable = app.screen.query_one("#optics_table", DataTable)
+            assert otable.row_count == 1, f"expected 1 optic, got {otable.row_count}"
+
+            await pilot.click("#assign")
+            await pilot.pause()
+            app.screen.query_one("#item", Select).value = 1
+            await pilot.click("#assign")
+            await pilot.pause()
+            optic_row = _db.get_optic_by_serial(app.conn, "ACOG-001")
+            assert optic_row["assigned_item_id"] == 1, "optic assignment did not persist"
+            await pilot.click("#back")
+            await pilot.pause()
+
+            # Items screen should now show the assigned optic
+            await pilot.click("#items")
+            await pilot.pause()
+            items_table = app.screen.query_one("#items_table", DataTable)
+            optic_cell = items_table.get_cell_at((0, 5))
+            assert "ACOG-001" in str(optic_cell), f"expected assigned optic in items table, got {optic_cell!r}"
+            await pilot.click("#back")
+            await pilot.pause()
+
+            # Sign-out flow
+            await pilot.click("#signout")
             await pilot.pause()
             items_table = app.screen.query_one("#items_table", DataTable)
             assert items_table.row_count == 1, f"expected 1 available item, got {items_table.row_count}"
-            select = app.screen.query_one("#borrower", Select)
-            select.value = 1  # borrower id 1
+            select = app.screen.query_one("#personnel", Select)
+            select.value = 1  # personnel id 1
             app.screen.query_one("#condition_out", Input).value = "serviceable"
-            await pilot.click("#checkout")
+            await pilot.click("#signout")
             await pilot.pause()
 
-            # Check-in flow
-            await pilot.click("#checkin")
+            # Sign-in flow
+            await pilot.click("#signin")
             await pilot.pause()
-            co_table = app.screen.query_one("#checkouts_table", DataTable)
-            assert co_table.row_count == 1, f"expected 1 open checkout, got {co_table.row_count}"
+            so_table = app.screen.query_one("#signouts_table", DataTable)
+            assert so_table.row_count == 1, f"expected 1 open signout, got {so_table.row_count}"
             app.screen.query_one("#condition_in", Input).value = "serviceable"
-            await pilot.click("#checkin")
+            await pilot.click("#signin")
             await pilot.pause()
-            co_table = app.screen.query_one("#checkouts_table", DataTable)
-            assert co_table.row_count == 0, f"expected 0 open checkouts after checkin, got {co_table.row_count}"
+            so_table = app.screen.query_one("#signouts_table", DataTable)
+            assert so_table.row_count == 0, f"expected 0 open signouts after sign-in, got {so_table.row_count}"
             await pilot.click("#back")
             await pilot.pause()
 
@@ -116,9 +157,9 @@ async def _run_smoke():
             await pilot.pause()
             await pilot.click("#history")
             await pilot.pause()
-            ch_table = app.screen.query_one("#checkout_history", DataTable)
+            sh_table = app.screen.query_one("#signout_history", DataTable)
             sv_table = app.screen.query_one("#service_history", DataTable)
-            assert ch_table.row_count == 1, f"expected 1 checkout history row, got {ch_table.row_count}"
+            assert sh_table.row_count == 1, f"expected 1 signout history row, got {sh_table.row_count}"
             assert sv_table.row_count == 1, f"expected 1 service history row, got {sv_table.row_count}"
 
             # Logout

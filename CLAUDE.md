@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-ARMS (Arms Room Management System) is a terminal UI, built with Python + Textual, for tracking arms room equipment: items by serial number, check-out/check-in history, and maintenance/service records. It targets headless Linux boxes (no desktop environment) and stores all data in a single local SQLite file.
+ARMS (Arms Room Management System) is a terminal UI, built with Python + Textual, for tracking arms room equipment: items by serial number, sign-out/sign-in history, optics assigned to weapons, and maintenance/service records. It targets headless Linux boxes (no desktop environment) and stores all data in a single local SQLite file.
 
 ## Commands
 
@@ -29,18 +29,19 @@ There's a single end-to-end smoke test (`tests/test_smoke.py`), not a unit-test 
 
 ## Architecture
 
-**Data flow**: `arms/db.py` is the only module that touches SQLite. It exposes plain functions (not a class/ORM) that take a `sqlite3.Connection` as their first argument — e.g. `db.create_item(conn, ...)`, `db.list_open_checkouts(conn)`. Screens call these functions directly via `self.app.conn`; there is no repository/service layer in between.
+**Data flow**: `arms/db.py` is the only module that touches SQLite. It exposes plain functions (not a class/ORM) that take a `sqlite3.Connection` as their first argument — e.g. `db.create_item(conn, ...)`, `db.list_open_signouts(conn)`. Screens call these functions directly via `self.app.conn`; there is no repository/service layer in between.
 
 **Connection and session state live on the App, not screens**: `ArmsApp` (in `arms/app.py`) owns `self.conn` (the sqlite3 connection, opened once at startup) and `self.current_user` (dict of the logged-in armorer, or `None`). Every screen reaches these via `self.app.conn` / `self.app.current_user`. `ArmsApp.login()` / `ArmsApp.logout()` are the only places `current_user` changes, and they use `switch_screen` to swap to Dashboard/Login respectively.
 
 **Screen navigation**: One module per screen under `arms/screens/`, each a `textual.screen.Screen` subclass. Dashboard (`dashboard.py`) is the hub — it does deferred (function-local) imports of every other screen to avoid import cycles, then `push_screen()`s the right one based on which menu button fired. Sub-screens pop themselves via `self.app.pop_screen()` on a "Back" button and an `escape` binding. On first run (no armorer accounts exist yet), `ArmsApp.on_mount` routes to `BootstrapScreen` instead of `LoginScreen` to create the first account.
 
-**Modals as forms**: Add/edit forms are `ModalScreen[bool]` subclasses living in the *same file* as the screen that uses them (e.g. `AddItemModal`/`EditItemModal` in `items.py`, `AddBorrowerModal` in `borrowers.py`). They're pushed with a result callback (`self.app.push_screen(SomeModal(...), self._on_modal_result)`) and `dismiss(True/False)` to signal whether the caller should reload its table. `CheckoutScreen` imports `AddBorrowerModal` from `borrowers.py` directly (the one cross-screen import) so a borrower can be added inline during checkout.
+**Modals as forms**: Add/edit forms are `ModalScreen[bool]` subclasses living in the *same file* as the screen that uses them (e.g. `AddItemModal`/`EditItemModal` in `items.py`, `AddPersonnelModal`/`EditPersonnelModal` in `personnel.py`, `AddOpticModal`/`AssignOpticModal` in `optics.py`). They're pushed with a result callback (`self.app.push_screen(SomeModal(...), self._on_modal_result)`) and `dismiss(True/False)` to signal whether the caller should reload its table. `SignOutScreen` imports `AddPersonnelModal` from `personnel.py` directly (the one cross-screen import) so a person can be added inline during sign-out without leaving the screen — this is the intended fast path for signing out many weapons before the roster's fully populated; edits (rank/section) happen later from the Personnel screen via `EditPersonnelModal`.
 
 **Domain model** (see `SCHEMA` in `arms/db.py` for the authoritative version):
-- `items` have a `status` column (`in_arms_room` / `signed_out` / `in_maintenance`) that is the single source of truth for an item's current state — it's updated transactionally alongside `checkouts`/`service_records` rows inside `db.py` functions like `open_checkout`, `close_checkout`, `open_service_record`, `close_service_record`. Screens never set item status directly.
-- `borrowers` (the roster of people who sign equipment out) are intentionally separate from `users` (armorer accounts that log into ARMS itself). Don't conflate them.
-- `checkouts` and `service_records` are append-style history tables (open = `checked_in_at IS NULL` / `status = 'open'`); `db.item_history()` joins both for the per-item History screen.
+- `items` have a `status` column (`in_arms_room` / `signed_out` / `in_maintenance`) that is the single source of truth for an item's current state — it's updated transactionally alongside `signouts`/`service_records` rows inside `db.py` functions like `open_signout`, `close_signout`, `open_service_record`, `close_service_record`. Screens never set item status directly.
+- `personnel` (the roster of people who sign equipment out) are intentionally separate from `users` (armorer accounts that log into ARMS itself). Don't conflate them. `personnel` has no unique-ID field by design (removed on request) — just `full_name`/`rank`/`section`/`active`.
+- `optics` are a separate serialized entity from `items`, linked via a nullable `optics.assigned_item_id -> items.id`. No uniqueness constraint on that column — a weapon can have more than one optic assigned (e.g. a sight plus a magnifier) — so always query with `db.get_optics_for_item()` expecting a list, never assume at most one.
+- `signouts` and `service_records` are append-style history tables (open = `signed_in_at IS NULL` / `status = 'open'`); `db.item_history()` joins both for the per-item History screen.
 
 **Styling**: all screens share one stylesheet, `arms/app.tcss` (`ArmsApp.CSS_PATH`). Classes used across screens: `.panel` (top-level screen body — must be a `VerticalScroll`, not `Vertical`, so content isn't unreachable on small terminals), `.form-box` (modal/form containers), `.menu-grid` (Dashboard's button grid), `.actions` (button rows), `.error` (inline validation labels).
 
@@ -54,7 +55,9 @@ Password hashing (`arms/auth.py`) is PBKDF2-HMAC-SHA256 via stdlib `hashlib`/`se
 
 ## Data location
 
-Default DB path is `~/.local/share/arms/arms.db` (`db.DEFAULT_DB_PATH`), overridable via `--db-path` or the `ARMS_DB_PATH` env var (wired up in `arms/app.py:main`). `db.connect()` creates parent directories and runs the full `SCHEMA` script with `CREATE TABLE IF NOT EXISTS` on every startup, so there's no separate migration step yet — schema changes mean editing `SCHEMA` directly.
+Default DB path is `~/.local/share/arms/arms.db` (`db.DEFAULT_DB_PATH`), overridable via `--db-path` or the `ARMS_DB_PATH` env var (wired up in `arms/app.py:main`). `db.connect()` runs `_migrate_legacy_schema()` *before* the `SCHEMA` script, then runs `SCHEMA`'s `CREATE TABLE IF NOT EXISTS` statements.
+
+There is still no real migration framework — `_migrate_legacy_schema()` is a one-off, hand-written upgrade for the `borrowers`→`personnel`/`checkouts`→`signouts` rename (table + column `ALTER`s, gated on checking `sqlite_master` for the old table names before the new ones exist). It runs *before* `SCHEMA` specifically so the renamed tables exist under their new names before `CREATE TABLE IF NOT EXISTS` would otherwise create them empty. If you rename/restructure tables or columns again, add another guarded block here rather than just editing `SCHEMA` — this app has real user data in the wild (not just test fixtures) and schema changes must preserve it. Test any migration against a *copy* of a real data file (not just a fresh test DB) before considering it done.
 
 ## Debian packaging
 

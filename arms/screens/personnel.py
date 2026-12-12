@@ -1,0 +1,135 @@
+"""Personnel roster screen: list, quick-add, edit, (de)activate."""
+
+from __future__ import annotations
+
+from textual.app import ComposeResult
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen, Screen
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
+
+from arms import db
+
+
+class AddPersonnelModal(ModalScreen[bool]):
+    """Full name is the only required field, so this stays fast to use mid sign-out."""
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="form-box"):
+            yield Static("Add Personnel", classes="stats")
+            yield Input(placeholder="Full name", id="full_name")
+            yield Input(placeholder="Rank (optional)", id="rank")
+            yield Input(placeholder="Section (optional)", id="section")
+            yield Label("", id="error", classes="error")
+            with Horizontal(classes="actions"):
+                yield Button("Add", variant="primary", id="add")
+                yield Button("Cancel", id="cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(False)
+            return
+        full_name = self.query_one("#full_name", Input).value.strip()
+        rank = self.query_one("#rank", Input).value.strip()
+        section = self.query_one("#section", Input).value.strip()
+        error = self.query_one("#error", Label)
+
+        if not full_name:
+            error.update("Full name is required.")
+            return
+
+        db.create_personnel(self.app.conn, full_name, rank, section)
+        self.dismiss(True)
+
+
+class EditPersonnelModal(ModalScreen[bool]):
+    def __init__(self, personnel_row) -> None:
+        super().__init__()
+        self.personnel_row = personnel_row
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="form-box"):
+            yield Static(f"Edit Personnel - {self.personnel_row['full_name']}", classes="stats")
+            yield Input(value=self.personnel_row["full_name"], placeholder="Full name", id="full_name")
+            yield Input(value=self.personnel_row["rank"] or "", placeholder="Rank", id="rank")
+            yield Input(value=self.personnel_row["section"] or "", placeholder="Section", id="section")
+            yield Label("", id="error", classes="error")
+            with Horizontal(classes="actions"):
+                yield Button("Save", variant="primary", id="save")
+                yield Button("Cancel", id="cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(False)
+            return
+        full_name = self.query_one("#full_name", Input).value.strip()
+        rank = self.query_one("#rank", Input).value.strip()
+        section = self.query_one("#section", Input).value.strip()
+        error = self.query_one("#error", Label)
+
+        if not full_name:
+            error.update("Full name is required.")
+            return
+
+        db.update_personnel(self.app.conn, self.personnel_row["id"], full_name, rank, section)
+        self.dismiss(True)
+
+
+class PersonnelScreen(Screen):
+    BINDINGS = [("escape", "go_back", "Back")]
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with VerticalScroll(classes="panel"):
+            yield DataTable(id="personnel_table", cursor_type="row")
+            with Horizontal(classes="actions"):
+                yield Button("Add Personnel", id="add", variant="primary")
+                yield Button("Edit Selected", id="edit")
+                yield Button("Toggle Active", id="toggle")
+                yield Button("Back", id="back")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        table = self.query_one("#personnel_table", DataTable)
+        table.add_columns("ID", "Name", "Rank", "Section", "Active")
+        self._reload()
+
+    def on_screen_resume(self) -> None:
+        self._reload()
+
+    def _reload(self) -> None:
+        table = self.query_one("#personnel_table", DataTable)
+        table.clear()
+        for p in db.list_personnel(self.app.conn, active_only=False):
+            table.add_row(
+                str(p["id"]), p["full_name"], p["rank"] or "", p["section"] or "",
+                "Yes" if p["active"] else "No", key=str(p["id"]),
+            )
+
+    def _selected_personnel(self):
+        table = self.query_one("#personnel_table", DataTable)
+        if table.row_count == 0:
+            return None
+        row_key, _ = table.coordinate_to_cell_key(table.cursor_coordinate)
+        return db.get_personnel(self.app.conn, int(row_key.value))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "back":
+            self.app.pop_screen()
+        elif event.button.id == "add":
+            self.app.push_screen(AddPersonnelModal(), self._on_modal_result)
+        elif event.button.id == "edit":
+            person = self._selected_personnel()
+            if person is not None:
+                self.app.push_screen(EditPersonnelModal(person), self._on_modal_result)
+        elif event.button.id == "toggle":
+            person = self._selected_personnel()
+            if person is not None:
+                db.set_personnel_active(self.app.conn, person["id"], not person["active"])
+                self._reload()
+
+    def _on_modal_result(self, result: bool) -> None:
+        if result:
+            self._reload()
+
+    def action_go_back(self) -> None:
+        self.app.pop_screen()

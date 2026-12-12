@@ -16,12 +16,11 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS borrowers (
+CREATE TABLE IF NOT EXISTS personnel (
     id INTEGER PRIMARY KEY,
     full_name TEXT NOT NULL,
     rank TEXT,
-    unit TEXT,
-    id_number TEXT,
+    section TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -36,15 +35,24 @@ CREATE TABLE IF NOT EXISTS items (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS checkouts (
+CREATE TABLE IF NOT EXISTS optics (
+    id INTEGER PRIMARY KEY,
+    serial_number TEXT NOT NULL UNIQUE,
+    optic_type TEXT NOT NULL,
+    assigned_item_id INTEGER REFERENCES items(id),
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS signouts (
     id INTEGER PRIMARY KEY,
     item_id INTEGER NOT NULL REFERENCES items(id),
-    borrower_id INTEGER NOT NULL REFERENCES borrowers(id),
-    checked_out_by INTEGER NOT NULL REFERENCES users(id),
-    checked_out_at TEXT NOT NULL DEFAULT (datetime('now')),
+    personnel_id INTEGER NOT NULL REFERENCES personnel(id),
+    signed_out_by INTEGER NOT NULL REFERENCES users(id),
+    signed_out_at TEXT NOT NULL DEFAULT (datetime('now')),
     expected_return_at TEXT,
-    checked_in_at TEXT,
-    checked_in_by INTEGER REFERENCES users(id),
+    signed_in_at TEXT,
+    signed_in_by INTEGER REFERENCES users(id),
     condition_out TEXT,
     condition_in TEXT,
     notes TEXT
@@ -63,10 +71,39 @@ CREATE TABLE IF NOT EXISTS service_records (
     status TEXT NOT NULL DEFAULT 'open'
 );
 
-CREATE INDEX IF NOT EXISTS idx_checkouts_item ON checkouts(item_id);
-CREATE INDEX IF NOT EXISTS idx_checkouts_open ON checkouts(item_id, checked_in_at);
+CREATE INDEX IF NOT EXISTS idx_signouts_item ON signouts(item_id);
+CREATE INDEX IF NOT EXISTS idx_signouts_open ON signouts(item_id, signed_in_at);
 CREATE INDEX IF NOT EXISTS idx_service_item ON service_records(item_id);
+CREATE INDEX IF NOT EXISTS idx_optics_assigned ON optics(assigned_item_id);
 """
+
+
+def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
+    """Upgrade pre-rename databases in place: borrowers->personnel (unit->section),
+    checkouts->signouts (borrower_id->personnel_id, checked_*->signed_*)."""
+    tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+    if "borrowers" in tables and "personnel" not in tables:
+        conn.execute("ALTER TABLE borrowers RENAME TO personnel")
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(personnel)")}
+        if "unit" in columns:
+            conn.execute("ALTER TABLE personnel RENAME COLUMN unit TO section")
+
+    if "checkouts" in tables and "signouts" not in tables:
+        conn.execute("ALTER TABLE checkouts RENAME TO signouts")
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(signouts)")}
+        renames = {
+            "borrower_id": "personnel_id",
+            "checked_out_by": "signed_out_by",
+            "checked_out_at": "signed_out_at",
+            "checked_in_at": "signed_in_at",
+            "checked_in_by": "signed_in_by",
+        }
+        for old, new in renames.items():
+            if old in columns:
+                conn.execute(f"ALTER TABLE signouts RENAME COLUMN {old} TO {new}")
+
+    conn.commit()
 
 
 def connect(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
@@ -75,6 +112,7 @@ def connect(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    _migrate_legacy_schema(conn)
     conn.executescript(SCHEMA)
     conn.commit()
     return conn
@@ -103,27 +141,39 @@ def list_users(conn):
     return conn.execute("SELECT id, username, created_at FROM users ORDER BY username").fetchall()
 
 
-# -- borrowers ---------------------------------------------------------------
+# -- personnel ---------------------------------------------------------------
 
-def create_borrower(conn, full_name: str, rank: str = "", unit: str = "", id_number: str = "") -> int:
+def create_personnel(conn, full_name: str, rank: str = "", section: str = "") -> int:
     cur = conn.execute(
-        "INSERT INTO borrowers (full_name, rank, unit, id_number) VALUES (?, ?, ?, ?)",
-        (full_name, rank, unit, id_number),
+        "INSERT INTO personnel (full_name, rank, section) VALUES (?, ?, ?)",
+        (full_name, rank, section),
     )
     conn.commit()
     return cur.lastrowid
 
 
-def list_borrowers(conn, active_only: bool = True):
+def list_personnel(conn, active_only: bool = True):
     if active_only:
         return conn.execute(
-            "SELECT * FROM borrowers WHERE active = 1 ORDER BY full_name"
+            "SELECT * FROM personnel WHERE active = 1 ORDER BY full_name"
         ).fetchall()
-    return conn.execute("SELECT * FROM borrowers ORDER BY full_name").fetchall()
+    return conn.execute("SELECT * FROM personnel ORDER BY full_name").fetchall()
 
 
-def set_borrower_active(conn, borrower_id: int, active: bool) -> None:
-    conn.execute("UPDATE borrowers SET active = ? WHERE id = ?", (1 if active else 0, borrower_id))
+def get_personnel(conn, personnel_id: int):
+    return conn.execute("SELECT * FROM personnel WHERE id = ?", (personnel_id,)).fetchone()
+
+
+def set_personnel_active(conn, personnel_id: int, active: bool) -> None:
+    conn.execute("UPDATE personnel SET active = ? WHERE id = ?", (1 if active else 0, personnel_id))
+    conn.commit()
+
+
+def update_personnel(conn, personnel_id: int, full_name: str, rank: str, section: str) -> None:
+    conn.execute(
+        "UPDATE personnel SET full_name = ?, rank = ?, section = ? WHERE id = ?",
+        (full_name, rank, section, personnel_id),
+    )
     conn.commit()
 
 
@@ -167,64 +217,108 @@ def update_item(conn, item_id: int, nomenclature: str, category: str, notes: str
     conn.commit()
 
 
-# -- checkouts ------------------------------------------------------------------
+# -- optics ---------------------------------------------------------------------
 
-def open_checkout(
-    conn, item_id: int, borrower_id: int, checked_out_by: int,
+def create_optic(conn, serial_number: str, optic_type: str, notes: str = "") -> int:
+    cur = conn.execute(
+        "INSERT INTO optics (serial_number, optic_type, notes) VALUES (?, ?, ?)",
+        (serial_number, optic_type, notes),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def get_optic_by_serial(conn, serial_number: str):
+    return conn.execute("SELECT * FROM optics WHERE serial_number = ?", (serial_number,)).fetchone()
+
+
+def get_optic(conn, optic_id: int):
+    return conn.execute("SELECT * FROM optics WHERE id = ?", (optic_id,)).fetchone()
+
+
+def list_optics(conn):
+    return conn.execute(
+        """SELECT o.*, i.serial_number AS item_serial, i.nomenclature AS item_nomenclature
+           FROM optics o
+           LEFT JOIN items i ON i.id = o.assigned_item_id
+           ORDER BY o.optic_type, o.serial_number"""
+    ).fetchall()
+
+
+def get_optics_for_item(conn, item_id: int):
+    return conn.execute(
+        "SELECT * FROM optics WHERE assigned_item_id = ? ORDER BY optic_type, serial_number", (item_id,)
+    ).fetchall()
+
+
+def assign_optic(conn, optic_id: int, item_id: int) -> None:
+    conn.execute("UPDATE optics SET assigned_item_id = ? WHERE id = ?", (item_id, optic_id))
+    conn.commit()
+
+
+def unassign_optic(conn, optic_id: int) -> None:
+    conn.execute("UPDATE optics SET assigned_item_id = NULL WHERE id = ?", (optic_id,))
+    conn.commit()
+
+
+# -- signouts ------------------------------------------------------------------
+
+def open_signout(
+    conn, item_id: int, personnel_id: int, signed_out_by: int,
     expected_return_at: str | None, condition_out: str, notes: str,
 ) -> int:
     cur = conn.execute(
-        """INSERT INTO checkouts
-           (item_id, borrower_id, checked_out_by, expected_return_at, condition_out, notes)
+        """INSERT INTO signouts
+           (item_id, personnel_id, signed_out_by, expected_return_at, condition_out, notes)
            VALUES (?, ?, ?, ?, ?, ?)""",
-        (item_id, borrower_id, checked_out_by, expected_return_at, condition_out, notes),
+        (item_id, personnel_id, signed_out_by, expected_return_at, condition_out, notes),
     )
     set_item_status(conn, item_id, "signed_out")
     conn.commit()
     return cur.lastrowid
 
 
-def get_open_checkout_for_item(conn, item_id: int):
+def get_open_signout_for_item(conn, item_id: int):
     return conn.execute(
-        "SELECT * FROM checkouts WHERE item_id = ? AND checked_in_at IS NULL", (item_id,)
+        "SELECT * FROM signouts WHERE item_id = ? AND signed_in_at IS NULL", (item_id,)
     ).fetchone()
 
 
-def list_open_checkouts(conn):
+def list_open_signouts(conn):
     return conn.execute(
-        """SELECT c.*, i.serial_number, i.nomenclature, b.full_name AS borrower_name
-           FROM checkouts c
-           JOIN items i ON i.id = c.item_id
-           JOIN borrowers b ON b.id = c.borrower_id
-           WHERE c.checked_in_at IS NULL
-           ORDER BY c.checked_out_at"""
+        """SELECT s.*, i.serial_number, i.nomenclature, p.full_name AS personnel_name
+           FROM signouts s
+           JOIN items i ON i.id = s.item_id
+           JOIN personnel p ON p.id = s.personnel_id
+           WHERE s.signed_in_at IS NULL
+           ORDER BY s.signed_out_at"""
     ).fetchall()
 
 
-def close_checkout(
-    conn, checkout_id: int, checked_in_by: int, condition_in: str, notes: str, send_to_maintenance: bool
+def close_signout(
+    conn, signout_id: int, signed_in_by: int, condition_in: str, notes: str, send_to_maintenance: bool
 ) -> None:
-    row = conn.execute("SELECT item_id FROM checkouts WHERE id = ?", (checkout_id,)).fetchone()
+    row = conn.execute("SELECT item_id FROM signouts WHERE id = ?", (signout_id,)).fetchone()
     conn.execute(
-        """UPDATE checkouts
-           SET checked_in_at = datetime('now'), checked_in_by = ?, condition_in = ?, notes = ?
+        """UPDATE signouts
+           SET signed_in_at = datetime('now'), signed_in_by = ?, condition_in = ?, notes = ?
            WHERE id = ?""",
-        (checked_in_by, condition_in, notes, checkout_id),
+        (signed_in_by, condition_in, notes, signout_id),
     )
     set_item_status(conn, row["item_id"], "in_maintenance" if send_to_maintenance else "in_arms_room")
     conn.commit()
 
 
 def item_history(conn, item_id: int):
-    checkouts = conn.execute(
-        """SELECT c.*, b.full_name AS borrower_name,
-                  u1.username AS checked_out_by_name, u2.username AS checked_in_by_name
-           FROM checkouts c
-           JOIN borrowers b ON b.id = c.borrower_id
-           JOIN users u1 ON u1.id = c.checked_out_by
-           LEFT JOIN users u2 ON u2.id = c.checked_in_by
-           WHERE c.item_id = ?
-           ORDER BY c.checked_out_at DESC""",
+    signouts = conn.execute(
+        """SELECT s.*, p.full_name AS personnel_name,
+                  u1.username AS signed_out_by_name, u2.username AS signed_in_by_name
+           FROM signouts s
+           JOIN personnel p ON p.id = s.personnel_id
+           JOIN users u1 ON u1.id = s.signed_out_by
+           LEFT JOIN users u2 ON u2.id = s.signed_in_by
+           WHERE s.item_id = ?
+           ORDER BY s.signed_out_at DESC""",
         (item_id,),
     ).fetchall()
     services = conn.execute(
@@ -236,7 +330,7 @@ def item_history(conn, item_id: int):
            ORDER BY s.opened_at DESC""",
         (item_id,),
     ).fetchall()
-    return checkouts, services
+    return signouts, services
 
 
 # -- service records -------------------------------------------------------------

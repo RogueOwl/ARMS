@@ -92,7 +92,7 @@ class ItemsScreen(Screen):
 
     def on_mount(self) -> None:
         table = self.query_one("#items_table", DataTable)
-        table.add_columns("ID", "Serial", "Nomenclature", "Category", "Status", "Notes")
+        table.add_columns("ID", "Serial", "Nomenclature", "Category", "Status", "Optic(s)", "Notes")
         self._reload()
 
     def on_screen_resume(self) -> None:
@@ -102,12 +102,15 @@ class ItemsScreen(Screen):
         table = self.query_one("#items_table", DataTable)
         table.clear()
         for item in db.list_items(self.app.conn):
+            optics = db.get_optics_for_item(self.app.conn, item["id"])
+            optics_display = ", ".join(f"{o['optic_type']} {o['serial_number']}" for o in optics)
             table.add_row(
                 str(item["id"]),
                 item["serial_number"],
                 item["nomenclature"],
                 item["category"] or "",
                 STATUS_LABELS.get(item["status"], item["status"]),
+                optics_display,
                 item["notes"] or "",
                 key=str(item["id"]),
             )

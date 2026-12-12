@@ -19,10 +19,11 @@ class DashboardScreen(Screen):
             yield Static(id="summary", classes="stats")
             with Grid(classes="menu-grid"):
                 yield Button("Items", id="items")
-                yield Button("Check Out", id="checkout")
-                yield Button("Check In", id="checkin")
+                yield Button("Sign Out", id="signout")
+                yield Button("Sign In", id="signin")
                 yield Button("Maintenance", id="maintenance")
-                yield Button("Borrowers", id="borrowers")
+                yield Button("Optics", id="optics")
+                yield Button("Personnel", id="personnel")
                 yield Button("Armorers", id="armorers")
                 yield Button("Log Out", id="logout", variant="error")
         yield Footer()
@@ -53,18 +54,20 @@ class DashboardScreen(Screen):
             return
 
         from arms.screens.armorers import ArmorersScreen
-        from arms.screens.borrowers import BorrowersScreen
-        from arms.screens.checkin import CheckinScreen
-        from arms.screens.checkout import CheckoutScreen
         from arms.screens.items import ItemsScreen
         from arms.screens.maintenance import MaintenanceScreen
+        from arms.screens.optics import OpticsScreen
+        from arms.screens.personnel import PersonnelScreen
+        from arms.screens.signin import SignInScreen
+        from arms.screens.signout import SignOutScreen
 
         screens = {
             "items": ItemsScreen,
-            "checkout": CheckoutScreen,
-            "checkin": CheckinScreen,
+            "signout": SignOutScreen,
+            "signin": SignInScreen,
             "maintenance": MaintenanceScreen,
-            "borrowers": BorrowersScreen,
+            "optics": OpticsScreen,
+            "personnel": PersonnelScreen,
             "armorers": ArmorersScreen,
         }
         screen_cls = screens.get(button_id)
