@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, Input, Label, Static
 
@@ -12,13 +12,14 @@ from arms import auth, branding, db
 
 class LoginScreen(Screen):
     def compose(self) -> ComposeResult:
-        with Vertical(classes="form-box"):
+        with VerticalScroll(classes="screen-content"):
             yield Static(branding.get_banner(), classes="banner", markup=False)
-            yield Static("ARMS login", classes="stats")
-            yield Input(placeholder="Username", id="username")
-            yield Input(placeholder="Password", password=True, id="password")
-            yield Label("", id="error", classes="error")
-            yield Button("Log In", variant="primary", id="login")
+            with Vertical(classes="form-box"):
+                yield Static("ARMS login", classes="stats")
+                yield Input(placeholder="Username", id="username")
+                yield Input(placeholder="Password", password=True, id="password")
+                yield Label("", id="error", classes="error")
+                yield Button("Log In", variant="primary", id="login")
 
     def on_mount(self) -> None:
         self.query_one("#username", Input).focus()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, Input, Label, Static
 
@@ -12,14 +12,15 @@ from arms import auth, branding, db
 
 class BootstrapScreen(Screen):
     def compose(self) -> ComposeResult:
-        with Vertical(classes="form-box"):
+        with VerticalScroll(classes="screen-content"):
             yield Static(branding.get_banner(), classes="banner", markup=False)
-            yield Static("Welcome to ARMS - create the first armorer account", classes="stats")
-            yield Input(placeholder="Username", id="username")
-            yield Input(placeholder="Password", password=True, id="password")
-            yield Input(placeholder="Confirm password", password=True, id="confirm")
-            yield Label("", id="error", classes="error")
-            yield Button("Create Account", variant="primary", id="create")
+            with Vertical(classes="form-box"):
+                yield Static("Welcome to ARMS - create the first armorer account", classes="stats")
+                yield Input(placeholder="Username", id="username")
+                yield Input(placeholder="Password", password=True, id="password")
+                yield Input(placeholder="Confirm password", password=True, id="confirm")
+                yield Label("", id="error", classes="error")
+                yield Button("Create Account", variant="primary", id="create")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id != "create":
