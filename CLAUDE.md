@@ -18,10 +18,14 @@ python3 -m venv .venv
 .venv/bin/python -m arms             # equivalent, no install needed beyond deps
 .venv/bin/python -m arms --db-path /tmp/test.db   # point at a scratch DB
 
-# There is no configured lint/test tooling (no pytest, no linter config) as of this writing.
+# Tests (runs in CI on every push via .github/workflows/smoke-test.yml)
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest tests/ -v
+
+# There is no linter configured as of this writing.
 ```
 
-There's no automated test suite in the repo. The way this app has been smoke-tested during development is by driving the real `ArmsApp` through Textual's `Pilot` test harness (`app.run_test()`), scripting clicks/input through the actual screens rather than unit-testing pieces in isolation — see the "Testing changes" section below before assuming something works.
+There's a single end-to-end smoke test (`tests/test_smoke.py`), not a unit-test layer. It drives the real `ArmsApp` through Textual's `Pilot` test harness (`app.run_test()`), scripting clicks/input through the actual screens rather than testing pieces in isolation — see "Known layout gotcha" below before assuming a passing test means a screen is actually usable on a real terminal.
 
 ## Architecture
 
