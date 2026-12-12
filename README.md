@@ -1,0 +1,81 @@
+# ARMS - Arms Room Management System
+
+A terminal UI for tracking arms room equipment: items by serial number,
+check-out/check-in history, and maintenance/service records. Runs on any
+Linux machine with Python 3.9+ and a terminal - no desktop environment or
+GUI libraries required.
+
+## Requirements
+
+- Python 3.9+
+- A terminal at least 80x24 (larger is more comfortable; forms scroll if
+  your terminal is small - use Tab/Shift+Tab or the mouse wheel to reach
+  controls that don't fit)
+
+## Install
+
+```bash
+sudo apt install python3-venv   # if not already present
+python3 -m venv .venv
+.venv/bin/pip install .
+```
+
+This installs ARMS and its one dependency, [Textual](https://textual.textualize.io/),
+into a local virtual environment.
+
+## Run
+
+```bash
+.venv/bin/arms
+```
+
+The first time you run ARMS, you'll be prompted to create the first
+armorer account. After that, armorers log in with a username/password.
+
+## Data
+
+ARMS stores everything in a single SQLite database file at
+`~/.local/share/arms/arms.db` by default. Back it up by copying that file
+(the app does not need to be stopped first; SQLite handles this safely).
+
+To use a different database path (e.g. a shared location for multiple
+armorers), pass `--db-path /path/to/arms.db` or set `ARMS_DB_PATH`.
+
+## Running over SSH
+
+ARMS works like any other terminal program over SSH - just SSH into the
+Debian box and run `arms`. For multiple armorers sharing one machine,
+point every login at the same database file so history stays consistent.
+
+## Concepts
+
+- **Items** - equipment tracked by serial number (weapons, optics, radios,
+  NVGs, etc.), with a nomenclature, category, and status (in arms room /
+  signed out / in maintenance).
+- **Borrowers** - the roster of people who can sign equipment out. This is
+  independent from armorer login accounts.
+- **Armorers** - the people operating ARMS itself. Every check-out,
+  check-in, and service record is attributed to the logged-in armorer.
+- **Check-out / Check-in** - signing an item out to a borrower and back in,
+  with condition notes at each end. Checking in can optionally route the
+  item straight into maintenance.
+- **Maintenance** - open/close service records against an item, with a
+  description, who performed the work, and resolution notes.
+- **History** - the full check-out and service timeline for a single item,
+  for accountability and audits.
+
+## Development
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/python -m arms
+```
+
+The codebase is organized as:
+
+- `arms/db.py` - SQLite schema and all data access
+- `arms/auth.py` - password hashing for armorer accounts
+- `arms/app.py` - the Textual `App` and screen navigation
+- `arms/screens/` - one module per screen (login, dashboard, items,
+  checkout, checkin, maintenance, borrowers, armorers, history)

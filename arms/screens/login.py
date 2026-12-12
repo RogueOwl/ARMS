@@ -1,0 +1,44 @@
+"""Armorer login screen."""
+
+from __future__ import annotations
+
+from textual.app import ComposeResult
+from textual.containers import Vertical
+from textual.screen import Screen
+from textual.widgets import Button, Input, Label, Static
+
+from arms import auth, db
+
+
+class LoginScreen(Screen):
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="form-box"):
+            yield Static("ARMS login", classes="stats")
+            yield Input(placeholder="Username", id="username")
+            yield Input(placeholder="Password", password=True, id="password")
+            yield Label("", id="error", classes="error")
+            yield Button("Log In", variant="primary", id="login")
+
+    def on_mount(self) -> None:
+        self.query_one("#username", Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._attempt_login()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "login":
+            self._attempt_login()
+
+    def _attempt_login(self) -> None:
+        username = self.query_one("#username", Input).value.strip()
+        password = self.query_one("#password", Input).value
+        error = self.query_one("#error", Label)
+
+        user_row = db.get_user_by_username(self.app.conn, username)
+        if user_row is None or not auth.verify_password(
+            password, user_row["password_salt"], user_row["password_hash"]
+        ):
+            error.update("Invalid username or password.")
+            return
+
+        self.app.login(user_row)

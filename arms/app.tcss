@@ -1,0 +1,57 @@
+Screen {
+    align: center middle;
+}
+
+.panel {
+    width: 90%;
+    height: 90%;
+    border: round $primary;
+    padding: 1 2;
+}
+
+.form-box {
+    width: 60;
+    height: auto;
+    border: round $primary;
+    padding: 1 2;
+}
+
+.form-box Input, .form-box Select {
+    margin-bottom: 1;
+}
+
+.error {
+    color: $error;
+    height: 1;
+}
+
+.menu-grid {
+    layout: grid;
+    grid-size: 4;
+    grid-gutter: 1 2;
+    height: auto;
+    margin-top: 1;
+}
+
+.menu-grid Button {
+    width: 100%;
+}
+
+.stats {
+    height: auto;
+    margin-bottom: 1;
+}
+
+DataTable {
+    height: auto;
+    max-height: 12;
+}
+
+.actions {
+    height: auto;
+    margin-top: 1;
+}
+
+.actions Button {
+    margin-right: 1;
+}

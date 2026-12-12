@@ -1,0 +1,75 @@
+"""Main menu / summary screen shown after login."""
+
+from __future__ import annotations
+
+from textual.app import ComposeResult
+from textual.containers import Grid, Vertical
+from textual.screen import Screen
+from textual.widgets import Button, Footer, Header, Static
+
+from arms import db
+
+
+class DashboardScreen(Screen):
+    BINDINGS = [("q", "logout", "Log out")]
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with Vertical(classes="panel"):
+            yield Static(id="summary", classes="stats")
+            with Grid(classes="menu-grid"):
+                yield Button("Items", id="items")
+                yield Button("Check Out", id="checkout")
+                yield Button("Check In", id="checkin")
+                yield Button("Maintenance", id="maintenance")
+                yield Button("Borrowers", id="borrowers")
+                yield Button("Armorers", id="armorers")
+                yield Button("Log Out", id="logout", variant="error")
+        yield Footer()
+
+    def on_screen_resume(self) -> None:
+        self._refresh_summary()
+
+    def on_mount(self) -> None:
+        self._refresh_summary()
+
+    def _refresh_summary(self) -> None:
+        conn = self.app.conn
+        in_room = len(db.list_items(conn, status="in_arms_room"))
+        signed_out = len(db.list_items(conn, status="signed_out"))
+        in_maint = len(db.list_items(conn, status="in_maintenance"))
+        total = in_room + signed_out + in_maint
+        user = self.app.current_user["username"] if self.app.current_user else "?"
+        self.query_one("#summary", Static).update(
+            f"Logged in as [b]{user}[/b]\n"
+            f"Total items: {total}  |  In arms room: {in_room}  |  "
+            f"Signed out: {signed_out}  |  In maintenance: {in_maint}"
+        )
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        button_id = event.button.id
+        if button_id == "logout":
+            self.app.logout()
+            return
+
+        from arms.screens.armorers import ArmorersScreen
+        from arms.screens.borrowers import BorrowersScreen
+        from arms.screens.checkin import CheckinScreen
+        from arms.screens.checkout import CheckoutScreen
+        from arms.screens.items import ItemsScreen
+        from arms.screens.maintenance import MaintenanceScreen
+
+        screens = {
+            "items": ItemsScreen,
+            "checkout": CheckoutScreen,
+            "checkin": CheckinScreen,
+            "maintenance": MaintenanceScreen,
+            "borrowers": BorrowersScreen,
+            "armorers": ArmorersScreen,
+        }
+        screen_cls = screens.get(button_id)
+        if screen_cls is not None:
+            self.app.push_screen(screen_cls())
+
+    def action_logout(self) -> None:
+        self.app.logout()
