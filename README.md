@@ -38,6 +38,21 @@ ABI-matched to a Debian system):
 
 The built package lands in `dist/`.
 
+### From an Arch package
+
+```bash
+./scripts/build-arch.sh        # requires the base-devel group (makepkg, fakeroot)
+sudo pacman -U dist/arms-tui-<version>-<rel>-<arch>.pkg.tar.zst
+```
+
+Same approach as the `.deb`: a private venv under `/usr/lib/arms-tui`
+bundling Textual, with a thin `/usr/bin/arms` launcher, so the only
+runtime dependency is `python`. Unlike the `.deb`, this builds directly
+on the local machine with `makepkg` rather than in a container - Arch is
+rolling-release, so there's no fixed version to cross-build against;
+building against whatever `python` is currently installed is the normal
+thing to do. Remove with `sudo pacman -R arms-tui`.
+
 ### From source
 
 ```bash

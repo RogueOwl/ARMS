@@ -1,0 +1,31 @@
+# Maintainer: RogueOwl <rogueowl2751@proton.me>
+pkgname=arms-tui
+pkgver=__VERSION__
+pkgrel=1
+pkgdesc="Arms Room Management System - terminal UI for tracking arms room equipment"
+arch=('x86_64')
+url="https://github.com/RogueOwl/ARMS"
+license=('MIT')
+depends=('python')
+source=()
+sha256sums=()
+
+build() {
+  cd "$srcdir"
+  python -m venv --copies venv
+  venv/bin/pip install --no-cache-dir --quiet "$startdir/.."
+  find venv -name "__pycache__" -type d -exec rm -rf {} +
+  venv/bin/pip uninstall -y --quiet pip setuptools wheel || true
+}
+
+package() {
+  install -dm755 "$pkgdir/usr/lib/$pkgname" "$pkgdir/usr/bin" "$pkgdir/usr/share/licenses/$pkgname"
+  cp -a "$srcdir/venv" "$pkgdir/usr/lib/$pkgname/venv"
+  install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  cat > "$pkgdir/usr/bin/arms" <<'WRAPPER'
+#!/bin/sh
+exec /usr/lib/arms-tui/venv/bin/python -m arms "$@"
+WRAPPER
+  chmod 755 "$pkgdir/usr/bin/arms"
+}
