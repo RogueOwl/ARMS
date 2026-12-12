@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS personnel (
 
 CREATE TABLE IF NOT EXISTS weapons (
     id INTEGER PRIMARY KEY,
+    stock_number TEXT NOT NULL,
     serial_number TEXT NOT NULL UNIQUE,
     nomenclature TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'in_arms_room',
@@ -101,6 +102,13 @@ def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
         # category is no longer used (optics are tracked separately; everything
         # else is assumed to be a weapon) - left in place, unused, rather than
         # dropped, to avoid relying on SQLite's newer DROP COLUMN support.
+
+    if "weapons" in tables or "items" in tables:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(weapons)")}
+        if "stock_number" not in columns:
+            # No sensible value to backfill with, so migrated rows just get ''
+            # until the armorer fills it in via Edit.
+            conn.execute("ALTER TABLE weapons ADD COLUMN stock_number TEXT NOT NULL DEFAULT ''")
 
     if "checkouts" in tables and "signouts" not in tables:
         conn.execute("ALTER TABLE checkouts RENAME TO signouts")
@@ -192,10 +200,10 @@ def update_personnel(conn, personnel_id: int, full_name: str, rank: str, section
 
 # -- weapons --------------------------------------------------------------------
 
-def create_weapon(conn, serial_number: str, nomenclature: str, notes: str = "") -> int:
+def create_weapon(conn, stock_number: str, serial_number: str, nomenclature: str, notes: str = "") -> int:
     cur = conn.execute(
-        "INSERT INTO weapons (serial_number, nomenclature, notes) VALUES (?, ?, ?)",
-        (serial_number, nomenclature, notes),
+        "INSERT INTO weapons (stock_number, serial_number, nomenclature, notes) VALUES (?, ?, ?, ?)",
+        (stock_number, serial_number, nomenclature, notes),
     )
     conn.commit()
     return cur.lastrowid
@@ -222,11 +230,30 @@ def set_weapon_status(conn, weapon_id: int, status: str) -> None:
     conn.commit()
 
 
-def update_weapon(conn, weapon_id: int, nomenclature: str, notes: str) -> None:
+def update_weapon(
+    conn, weapon_id: int, stock_number: str, serial_number: str, nomenclature: str, notes: str
+) -> None:
     conn.execute(
-        "UPDATE weapons SET nomenclature = ?, notes = ? WHERE id = ?",
-        (nomenclature, notes, weapon_id),
+        "UPDATE weapons SET stock_number = ?, serial_number = ?, nomenclature = ?, notes = ? WHERE id = ?",
+        (stock_number, serial_number, nomenclature, notes, weapon_id),
     )
+    conn.commit()
+
+
+def weapon_has_history(conn, weapon_id: int) -> bool:
+    return (
+        conn.execute("SELECT 1 FROM signouts WHERE item_id = ? LIMIT 1", (weapon_id,)).fetchone()
+        is not None
+        or conn.execute(
+            "SELECT 1 FROM service_records WHERE item_id = ? LIMIT 1", (weapon_id,)
+        ).fetchone()
+        is not None
+    )
+
+
+def delete_weapon(conn, weapon_id: int) -> None:
+    conn.execute("UPDATE optics SET assigned_item_id = NULL WHERE assigned_item_id = ?", (weapon_id,))
+    conn.execute("DELETE FROM weapons WHERE id = ?", (weapon_id,))
     conn.commit()
 
 

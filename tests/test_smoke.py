@@ -12,7 +12,7 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-from textual.widgets import DataTable, Input, Select
+from textual.widgets import DataTable, Input, Label, Select
 
 from arms import db as _db
 from arms.app import ArmsApp
@@ -35,17 +35,23 @@ async def _run_smoke():
             await pilot.pause()
             assert app.current_user is not None, "login after bootstrap failed"
 
-            # Dashboard -> Weapons -> batch-add two weapons at once
+            # Dashboard -> Weapons -> batch-add two weapons at once, with a
+            # sequential stock number (R005 -> R005, R006)
             await pilot.click("#weapons")
             await pilot.pause()
             await pilot.click("#add")
             await pilot.pause()
+            app.screen.query_one("#stock_number", Input).value = "R005"
             app.screen.query_one("#serial", Input).value = "SN-001, SN-002"
             app.screen.query_one("#nomenclature", Input).value = "M4 Carbine"
             await pilot.click("#add")
             await pilot.pause()
             table = app.screen.query_one("#weapons_table", DataTable)
             assert table.row_count == 2, f"expected 2 weapons from batch-add, got {table.row_count}"
+            weapon1 = _db.get_weapon_by_serial(app.conn, "SN-001")
+            weapon2 = _db.get_weapon_by_serial(app.conn, "SN-002")
+            assert weapon1["stock_number"] == "R005", f"expected R005, got {weapon1['stock_number']}"
+            assert weapon2["stock_number"] == "R006", f"expected R006, got {weapon2['stock_number']}"
 
             # Back to dashboard
             await pilot.click("#back")
@@ -178,9 +184,44 @@ async def _run_smoke():
             assert str(sv_table.get_cell_at((0, 0))) == "2026-01-03 10:00:00"
             assert str(sv_table.get_cell_at((0, 3))) == "2026-01-04 11:00:00"
 
-            # Logout
+            # Back to Weapons: edit the serial of weapon 2 (no history)
             await pilot.click("#back")
             await pilot.pause()
+            weapons_table = app.screen.query_one("#weapons_table", DataTable)
+            weapons_table.move_cursor(row=1)  # SN-002 sorts after SN-001
+            await pilot.click("#edit")
+            await pilot.pause()
+            app.screen.query_one("#serial", Input).value = "SN-002-EDITED"
+            await pilot.click("#save")
+            await pilot.pause()
+            assert _db.get_weapon(app.conn, 2)["serial_number"] == "SN-002-EDITED", \
+                "serial edit did not persist"
+
+            # Deleting weapon 1 (has sign-out/maintenance history) must be blocked
+            weapons_table.move_cursor(row=0)
+            await pilot.click("#delete")
+            await pilot.pause()
+            error_label = app.screen.query_one("#error", Label)
+            assert "history" in str(error_label.content), "expected delete to be blocked by history"
+            assert weapons_table.row_count == 2, "weapon with history should not have been deleted"
+
+            # Deleting weapon 2 (no history) should work after confirming.
+            # A short real-time sleep here breaks Textual's double-click
+            # coalescing window - two pilot.click()s on the exact same button
+            # position in a row can otherwise register as a double-click and
+            # the second Button.Pressed never fires (see CLAUDE.md).
+            await asyncio.sleep(0.6)
+            weapons_table.move_cursor(row=1)
+            await pilot.click("#delete")
+            await pilot.pause()
+            await pilot.click("#confirm")
+            await pilot.pause()
+            weapons_table = app.screen.query_one("#weapons_table", DataTable)
+            assert weapons_table.row_count == 1, f"expected 1 weapon after delete, got {weapons_table.row_count}"
+            assert _db.get_weapon(app.conn, 2) is None, "deleted weapon should be gone"
+
+            # Logout (already back on Weapons from the delete tests above, one
+            # "Back" away from the Dashboard)
             await pilot.click("#back")
             await pilot.pause()
             await pilot.click("#logout")

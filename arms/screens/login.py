@@ -7,12 +7,13 @@ from textual.containers import Vertical
 from textual.screen import Screen
 from textual.widgets import Button, Input, Label, Static
 
-from arms import auth, db
+from arms import auth, branding, db
 
 
 class LoginScreen(Screen):
     def compose(self) -> ComposeResult:
         with Vertical(classes="form-box"):
+            yield Static(branding.get_banner(), classes="banner", markup=False)
             yield Static("ARMS login", classes="stats")
             yield Input(placeholder="Username", id="username")
             yield Input(placeholder="Password", password=True, id="password")

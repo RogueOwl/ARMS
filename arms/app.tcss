@@ -42,6 +42,14 @@ Screen {
     margin-bottom: 1;
 }
 
+.banner {
+    height: auto;
+    width: 100%;
+    content-align: center top;
+    color: $primary;
+    margin-bottom: 1;
+}
+
 DataTable {
     height: auto;
     max-height: 12;

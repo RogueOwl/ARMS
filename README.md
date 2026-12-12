@@ -74,6 +74,14 @@ arms                 # if installed via the .deb
 The first time you run ARMS, you'll be prompted to create the first
 armorer account. After that, armorers log in with a username/password.
 
+## Branding
+
+The login and account-creation screens show an ASCII art banner, which
+defaults to an ARMS logo. For unit-specific branding, drop your own
+banner text (any plain text, including your own ASCII art) at
+`~/.config/arms/banner.txt`, or point `ARMS_BANNER_PATH` at a different
+file. If the file doesn't exist, the default banner is shown instead.
+
 ## Data
 
 ARMS stores everything in a single SQLite database file at
@@ -91,10 +99,16 @@ point every login at the same database file so history stays consistent.
 
 ## Concepts
 
-- **Weapons** - tracked by serial number, with a nomenclature, status (in
-  arms room / signed out / in maintenance), and notes. The Weapons screen
+- **Weapons** - tracked by stock number and serial number, with a
+  nomenclature, status (in arms room / signed out / in maintenance), and
+  notes. Editable (including the serial) and deletable from the Weapons
+  screen - deleting is blocked if the weapon has any sign-out or
+  maintenance history, to protect the audit trail. The Weapons screen
   lets you add several at once: enter comma-separated serials and the
-  nomenclature/notes you type apply to every one of them.
+  nomenclature/notes you type apply to every one of them. The stock
+  number you type is used for the first serial and auto-incremented for
+  the rest (e.g. stock number `R005` with 4 serials assigns `R005`,
+  `R006`, `R007`, `R008` in the order the serials were typed).
 - **Optics** - separately serialized gear (ACOGs, Aimpoints, etc.) that can
   be assigned to a weapon, also addable in batch the same way. A weapon's
   currently assigned optic(s) show up on the Weapons screen and in its
@@ -128,6 +142,7 @@ The codebase is organized as:
 
 - `arms/db.py` - SQLite schema and all data access
 - `arms/auth.py` - password hashing for armorer accounts
+- `arms/branding.py` - the login/bootstrap ASCII art banner
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
   signout, signin, maintenance, optics, personnel, armorers, history)
