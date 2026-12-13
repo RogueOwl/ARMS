@@ -2,12 +2,32 @@
 
 from __future__ import annotations
 
+import re
+
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
 from arms import db
+
+# Ranks are conventionally written in all-caps, 2-4 characters, sometimes
+# with a digit (1LT, CPT, WO1, SSG, ...), which is enough to tell a leading
+# rank token apart from a name typed in normal/title case. This is a
+# heuristic, not a fixed rank list - "AL SMITH" would misparse as rank "AL",
+# name "SMITH", but ranks aren't typed in all-caps by convention either, so
+# that's an accepted edge case rather than something worth a lookup table for.
+_RANK_PREFIX = re.compile(r"^([A-Z0-9]{2,4})\s+(\S.*)$")
+
+
+def parse_rank_and_name(text: str) -> tuple[str, str]:
+    """Split 'CPT Smith' into ('CPT', 'Smith'). If no all-caps rank-looking
+    prefix is found, returns ('', text) - the whole input is the name."""
+    text = text.strip()
+    match = _RANK_PREFIX.match(text)
+    if match and any(c.isalpha() for c in match.group(1)):
+        return match.group(1), match.group(2).strip()
+    return "", text
 
 
 def format_personnel_display(full_name: str, rank: str, section: str) -> str:

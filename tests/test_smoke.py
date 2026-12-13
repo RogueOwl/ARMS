@@ -375,3 +375,62 @@ async def _run_maintenance_batch_select():
 
             weapons_table = app.screen.query_one("#weapons_table", DataTable)
             assert weapons_table.row_count == 0, "all 3 weapons should have left the arms-room list"
+
+
+def test_quick_sign_out_to_new_personnel():
+    with _redirected_banner_path():
+        asyncio.run(_run_quick_sign_out_to_new_personnel())
+
+
+async def _run_quick_sign_out_to_new_personnel():
+    """Dedicated test for Sign Out's 'New Personnel...' quick dialog: typing
+    rank+name together should both add them to the roster and sign the
+    weapon out to them in one action, without a separate Sign Out click."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            await pilot.click("#weapons")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause()
+            app.screen.query_one("#stock_number", Input).value = "Q001"
+            app.screen.query_one("#serial", Input).value = "QSN-1"
+            app.screen.query_one("#nomenclature", Input).value = "M4 Carbine"
+            await pilot.click("#add")
+            await pilot.pause()
+            await pilot.click("#back")
+            await pilot.pause()
+
+            assert _db.list_personnel(app.conn, active_only=False) == [], \
+                "roster should start empty"
+
+            await pilot.click("#signout")
+            await pilot.pause()
+            app.screen.query_one("#condition_out", Input).value = "serviceable"
+            await pilot.click("#new_personnel")
+            await pilot.pause()
+            app.screen.query_one("#rank_name", Input).value = "CPT Smith"
+            await pilot.click("#add")
+            await pilot.pause()
+
+            # The quick dialog should have both created the person...
+            people = _db.list_personnel(app.conn, active_only=False)
+            assert len(people) == 1, f"expected 1 new personnel, got {len(people)}"
+            assert people[0]["full_name"] == "Smith"
+            assert people[0]["rank"] == "CPT"
+            # ...and completed the sign-out immediately (back on Dashboard).
+            assert app.screen_stack[-1].__class__.__name__ == "DashboardScreen", \
+                "quick personnel dialog should complete the sign-out and return to the Dashboard"
+
+            weapon = _db.get_weapon_by_serial(app.conn, "QSN-1")
+            open_signout = _db.get_open_signout_for_item(app.conn, weapon["id"])
+            assert open_signout is not None, "weapon should be signed out"
+            assert open_signout["personnel_id"] == people[0]["id"]
+            assert open_signout["condition_out"] == "serviceable"

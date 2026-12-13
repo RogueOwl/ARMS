@@ -4,11 +4,50 @@ from __future__ import annotations
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import Screen
+from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
 from arms import db
-from arms.screens.personnel import AddPersonnelModal, format_personnel_display
+from arms.screens.personnel import format_personnel_display, parse_rank_and_name
+
+
+class QuickPersonnelModal(ModalScreen[int | None]):
+    """Type rank and name together (e.g. 'CPT Smith') to add someone not yet
+    in the roster and sign the weapon out to them in one action. Creates the
+    personnel record here and returns its id; SignOutScreen does the actual
+    sign-out right after using whatever's already in the main form's fields
+    (date/condition/notes) - that's what makes it "one action" from the
+    person using it, without this modal needing its own copies of those
+    fields. Section is left blank, same as AddPersonnelModal's quick-add -
+    fill it in later from the Personnel screen."""
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="form-box"):
+            yield Static("New personnel - type rank and name, e.g. 'CPT Smith'", classes="stats")
+            yield Input(placeholder="Rank Name", id="rank_name")
+            yield Label("", id="error", classes="error")
+            with Horizontal(classes="actions"):
+                yield Button("Sign Out", variant="primary", id="add")
+                yield Button("Cancel", id="cancel")
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._submit()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(None)
+            return
+        self._submit()
+
+    def _submit(self) -> None:
+        text = self.query_one("#rank_name", Input).value.strip()
+        error = self.query_one("#error", Label)
+        if not text:
+            error.update("Type a name (rank optional), e.g. 'CPT Smith'.")
+            return
+        rank, full_name = parse_rank_and_name(text)
+        personnel_id = db.create_personnel(self.app.conn, full_name, rank, "")
+        self.dismiss(personnel_id)
 
 
 class SignOutScreen(Screen):
@@ -71,24 +110,32 @@ class SignOutScreen(Screen):
         if event.button.id == "back":
             self.app.pop_screen()
         elif event.button.id == "new_personnel":
-            self.app.push_screen(AddPersonnelModal(), self._on_personnel_added)
+            if self._selected_weapon() is None:
+                self.query_one("#error", Label).update("Select a weapon to sign out.")
+                return
+            self.app.push_screen(QuickPersonnelModal(), self._on_quick_personnel)
         elif event.button.id == "signout":
             self._do_signout()
 
-    def _on_personnel_added(self, result: bool) -> None:
-        if result:
-            self._reload_personnel()
+    def _on_quick_personnel(self, personnel_id: int | None) -> None:
+        if personnel_id is None:
+            return
+        self._reload_personnel()
+        self._signout_to(personnel_id)
 
     def _do_signout(self) -> None:
+        personnel_id = self.query_one("#personnel", Select).value
+        if personnel_id is None or personnel_id == Select.BLANK:
+            self.query_one("#error", Label).update("Select personnel.")
+            return
+        self._signout_to(personnel_id)
+
+    def _signout_to(self, personnel_id: int) -> None:
         error = self.query_one("#error", Label)
         weapon = self._selected_weapon()
-        personnel_id = self.query_one("#personnel", Select).value
 
         if weapon is None:
             error.update("Select a weapon to sign out.")
-            return
-        if personnel_id is None or personnel_id == Select.BLANK:
-            error.update("Select personnel.")
             return
 
         signed_out_at = self.query_one("#signed_out_at", Input).value.strip() or db.now_str()

@@ -123,10 +123,14 @@ point every login at the same database file so history stays consistent.
   currently assigned optic(s) show up on the Weapons screen and in its
   History.
 - **Personnel** - the roster of people who can sign equipment out (name,
-  rank, section). Independent from armorer login accounts. You can add a
-  person inline from the Sign Out screen if they're not in the roster yet
-  (e.g. signing out a few dozen weapons before the roster's been fully set
-  up) and fill in their rank/section later from the Personnel screen.
+  rank, section). Independent from armorer login accounts. If someone's
+  not in the roster yet (e.g. signing out a few dozen weapons before it's
+  been fully set up), use "New Personnel..." on the Sign Out screen and
+  type their rank and name together, like `CPT Smith` or `1LT Johnson` -
+  ARMS splits the leading rank off automatically (it recognizes a short
+  all-caps/digit token like `CPT`, `1LT`, `WO1`) and signs the weapon out
+  to them immediately, in one step. Fill in their section later from the
+  Personnel screen.
 - **Armorers** - the people operating ARMS itself. Every sign-out, sign-in,
   and service record is attributed to the logged-in armorer.
 - **Sign Out / Sign In** - signing a weapon out to a person and back in,
