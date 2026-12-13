@@ -38,6 +38,8 @@ class BootstrapScreen(Screen):
             return
 
         salt, password_hash = auth.hash_password(password)
-        user_id = db.create_user(self.app.conn, username, password_hash, salt)
+        # The first account is always an admin - otherwise nobody could
+        # create or manage the rest.
+        db.create_user(self.app.conn, username, password_hash, salt, is_admin=True)
         user_row = db.get_user_by_username(self.app.conn, username)
         self.app.login(user_row)

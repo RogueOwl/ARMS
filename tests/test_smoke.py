@@ -1034,3 +1034,131 @@ async def _run_weapons_table_sorts_via_keyboard_only():
                 "the marker should move to Stock # once that's the sorted column"
             assert table.ordered_columns[1].label.plain == "Serial", \
                 "Serial's marker should be gone once it's no longer the sorted column"
+
+
+def test_armorer_roles_passwords_and_deactivation():
+    with _redirected_banner_path():
+        asyncio.run(_run_armorer_roles_passwords_and_deactivation())
+
+
+async def _press(app, pilot, button_id):
+    # Button.press() rather than pilot.click(): several of these hit the
+    # same button position back-to-back (see CLAUDE.md's click-coalescing note).
+    app.screen.query_one(f"#{button_id}").press()
+    await pilot.pause()
+
+
+async def _login(app, pilot, username, password):
+    app.screen.query_one("#username", Input).value = username
+    app.screen.query_one("#password", Input).value = password
+    await _press(app, pilot, "login")
+
+
+async def _run_armorer_roles_passwords_and_deactivation():
+    from textual.widgets import Switch
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(120, 50)) as pilot:
+            # Bootstrap account is an admin.
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "alicepass"
+            app.screen.query_one("#confirm", Input).value = "alicepass"
+            await _press(app, pilot, "create")
+            assert app.current_user["is_admin"] == 1, "bootstrap account should be an admin"
+
+            await _press(app, pilot, "armorers")
+            assert app.screen.query_one("#admin_actions").display, "admin should see admin controls"
+
+            # Admin adds a regular armorer.
+            await _press(app, pilot, "add")
+            app.screen.query_one("#username", Input).value = "bob"
+            app.screen.query_one("#password", Input).value = "bobpass"
+            app.screen.query_one("#confirm", Input).value = "bobpass"
+            assert app.screen.query_one("#is_admin", Switch).value is False
+            await _press(app, pilot, "add")
+            bob = _db.get_user_by_username(app.conn, "bob")
+            assert bob is not None and bob["is_admin"] == 0 and bob["active"] == 1
+
+            # Admin can't deactivate themselves (alice sorts first -> row 0).
+            table = app.screen.query_one("#users_table", DataTable)
+            table.move_cursor(row=0)
+            await _press(app, pilot, "toggle_active")
+            assert "own account" in str(app.screen.query_one("#error", Label).render())
+            assert _db.get_user_by_username(app.conn, "alice")["active"] == 1
+
+            # Change own password: wrong current password is rejected.
+            await _press(app, pilot, "change_password")
+            app.screen.query_one("#current", Input).value = "wrong"
+            app.screen.query_one("#password", Input).value = "alicenew"
+            app.screen.query_one("#confirm", Input).value = "alicenew"
+            await _press(app, pilot, "save")
+            assert "incorrect" in str(app.screen.query_one("#error", Label).render())
+            app.screen.query_one("#current", Input).value = "alicepass"
+            await _press(app, pilot, "save")
+            alice = _db.get_user_by_username(app.conn, "alice")
+            from arms import auth as _auth
+            assert _auth.verify_password("alicenew", alice["password_salt"], alice["password_hash"])
+
+            # Deactivate bob (row 1), confirming the dialog.
+            table.move_cursor(row=1)
+            await _press(app, pilot, "toggle_active")
+            await _press(app, pilot, "confirm")
+            assert _db.get_user_by_username(app.conn, "bob")["active"] == 0
+            assert str(table.get_cell_at((1, 2))) == "Deactivated"
+
+            # Deactivated bob can't log in, even with the right password.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "logout")
+            await _login(app, pilot, "bob", "bobpass")
+            assert app.current_user is None
+            assert "deactivated" in str(app.screen.query_one("#error", Label).render())
+
+            # Alice reactivates bob and resets his password.
+            await _login(app, pilot, "alice", "alicenew")
+            await _press(app, pilot, "armorers")
+            table = app.screen.query_one("#users_table", DataTable)
+            table.move_cursor(row=1)
+            await _press(app, pilot, "toggle_active")
+            assert _db.get_user_by_username(app.conn, "bob")["active"] == 1
+            await _press(app, pilot, "reset_password")
+            app.screen.query_one("#password", Input).value = "bobreset"
+            app.screen.query_one("#confirm", Input).value = "bobreset"
+            await _press(app, pilot, "save")
+
+            # Bob logs in with the reset password and sees no admin controls.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "logout")
+            await _login(app, pilot, "bob", "bobreset")
+            assert app.current_user["username"] == "bob"
+            await _press(app, pilot, "armorers")
+            assert not app.screen.query_one("#admin_actions").display, \
+                "non-admins must not see admin controls"
+
+
+def test_migration_promotes_oldest_user_to_admin():
+    import sqlite3
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "legacy.db"
+        legacy = sqlite3.connect(db_path)
+        legacy.execute(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, "
+            "password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, "
+            "created_at TEXT NOT NULL DEFAULT (datetime('now')))"
+        )
+        legacy.execute("INSERT INTO users (username, password_hash, password_salt) VALUES ('first', 'h', 's')")
+        legacy.execute("INSERT INTO users (username, password_hash, password_salt) VALUES ('second', 'h', 's')")
+        legacy.commit()
+        legacy.close()
+
+        conn = _db.connect(db_path)
+        users = {u["username"]: u for u in _db.list_users(conn)}
+        assert users["first"]["is_admin"] == 1 and users["second"]["is_admin"] == 0
+        assert users["first"]["active"] == 1 and users["second"]["active"] == 1
+        conn.close()
+        # Re-connecting must not re-run the promotion or otherwise change anything.
+        conn = _db.connect(db_path)
+        assert [u["is_admin"] for u in _db.list_users(conn)] == [1, 0]
+        conn.close()

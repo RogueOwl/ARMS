@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     password_salt TEXT NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -115,6 +117,19 @@ def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
             # Nullable, no backfill needed - migrated rows just start unassigned.
             conn.execute("ALTER TABLE weapons ADD COLUMN assigned_personnel_id INTEGER REFERENCES personnel(id)")
 
+    if "users" in tables:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+        if "active" not in columns:
+            # Accounts are deactivated, never deleted (audit trail) - every
+            # pre-existing account starts out active.
+            conn.execute("ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+        if "is_admin" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+            # Before roles existed every account could manage accounts, so
+            # someone has to inherit that or nobody could. The oldest account
+            # is the one created on the bootstrap screen.
+            conn.execute("UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)")
+
     if "checkouts" in tables and "signouts" not in tables:
         conn.execute("ALTER TABLE checkouts RENAME TO signouts")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(signouts)")}
@@ -150,10 +165,10 @@ def has_any_users(conn: sqlite3.Connection) -> bool:
 
 # -- users ------------------------------------------------------------------
 
-def create_user(conn, username: str, password_hash: str, password_salt: str) -> int:
+def create_user(conn, username: str, password_hash: str, password_salt: str, is_admin: bool = False) -> int:
     cur = conn.execute(
-        "INSERT INTO users (username, password_hash, password_salt) VALUES (?, ?, ?)",
-        (username, password_hash, password_salt),
+        "INSERT INTO users (username, password_hash, password_salt, is_admin) VALUES (?, ?, ?, ?)",
+        (username, password_hash, password_salt, 1 if is_admin else 0),
     )
     conn.commit()
     return cur.lastrowid
@@ -163,8 +178,34 @@ def get_user_by_username(conn, username: str):
     return conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
 
 
+def get_user(conn, user_id: int):
+    return conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+
+
 def list_users(conn):
-    return conn.execute("SELECT id, username, created_at FROM users ORDER BY username").fetchall()
+    return conn.execute(
+        "SELECT id, username, is_admin, active, created_at FROM users ORDER BY username"
+    ).fetchall()
+
+
+def set_user_password(conn, user_id: int, password_hash: str, password_salt: str) -> None:
+    conn.execute(
+        "UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?",
+        (password_hash, password_salt, user_id),
+    )
+    conn.commit()
+
+
+def set_user_active(conn, user_id: int, active: bool) -> None:
+    """Deactivate/reactivate an account. There is deliberately no delete_user:
+    users rows are referenced by signouts/service_records for auditing."""
+    conn.execute("UPDATE users SET active = ? WHERE id = ?", (1 if active else 0, user_id))
+    conn.commit()
+
+
+def set_user_admin(conn, user_id: int, is_admin: bool) -> None:
+    conn.execute("UPDATE users SET is_admin = ? WHERE id = ?", (1 if is_admin else 0, user_id))
+    conn.commit()
 
 
 # -- personnel ---------------------------------------------------------------

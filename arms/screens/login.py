@@ -42,5 +42,8 @@ class LoginScreen(Screen):
         ):
             error.update("Invalid username or password.")
             return
+        if not user_row["active"]:
+            error.update("This account has been deactivated.")
+            return
 
         self.app.login(user_row)
