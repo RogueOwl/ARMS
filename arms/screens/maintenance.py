@@ -8,17 +8,23 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.message import Message
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
+from textual.widgets import Button, Footer, Header, Input, Label, Static
 
-from arms import db, sortable
+from arms import db
+from arms.sortable import SortableDataTable
 
 
-class SelectableDataTable(DataTable):
+class SelectableDataTable(SortableDataTable):
     """A DataTable with spreadsheet-style range multi-select: Shift+Up/Down/
     PageUp/PageDown extend a selection from an anchor row to the cursor; plain
     cursor movement (arrows, PageUp/Down, or a click) collapses it back to
     just the row the cursor lands on. `selected_rows` holds the current
     selection (row indices); posts `SelectionChanged` whenever it changes.
+    Built on SortableDataTable (see arms/sortable.py) rather than plain
+    DataTable, so the ']'/'[' keyboard column-sort bindings come along too -
+    MaintenanceScreen reacts to its Sorted message to keep a position-based
+    selection from silently pointing at the wrong rows after a resort (see
+    its on_sortable_data_table_sorted).
 
     Deliberately doesn't use DataTable's own RowHighlighted message to detect
     "was this plain movement or an extend?" - that message is posted
@@ -243,7 +249,7 @@ class MaintenanceScreen(Screen):
                 "", weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
                 key=str(weapon["id"]),
             )
-        sortable.reset_sort_state(table)
+        table.reset_sort_state()
         table.reset_selection(0)
         self._render_selection(table)
 
@@ -257,7 +263,7 @@ class MaintenanceScreen(Screen):
                 rec["opened_at"], rec["description"], rec["performed_by"] or "",
                 key=str(rec["id"]),
             )
-        sortable.reset_sort_state(service_table)
+        service_table.reset_sort_state()
         service_table.reset_selection(0)
         self._render_selection(service_table)
 
@@ -266,13 +272,13 @@ class MaintenanceScreen(Screen):
     ) -> None:
         self._render_selection(event.data_table)
 
-    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        sortable.handle_header_selected(event)
-        # Sorting moves which weapon/record sits at each row position, so any
-        # existing selection (which is position-based - see
-        # SelectableDataTable's docstring) no longer points at the rows it
-        # used to. Collapse back to just row 0 rather than leave a selection
-        # that now silently refers to different rows than what's highlighted.
+    def on_sortable_data_table_sorted(self, event: SortableDataTable.Sorted) -> None:
+        # Sorting (by header click or the ']'/'[' keyboard bindings) moves
+        # which weapon/record sits at each row position, so any existing
+        # selection (which is position-based - see SelectableDataTable's
+        # docstring) no longer points at the rows it used to. Collapse back
+        # to just row 0 rather than leave a selection that now silently
+        # refers to different rows than what's highlighted.
         table = event.data_table
         table.reset_selection(0)
         self._render_selection(table)

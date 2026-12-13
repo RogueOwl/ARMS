@@ -7,8 +7,9 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
-from arms import db, sortable
+from arms import db
 from arms.screens.personnel import format_personnel_display, parse_rank_and_name
+from arms.sortable import SortableDataTable
 
 
 class SignOutScreen(Screen):
@@ -18,7 +19,7 @@ class SignOutScreen(Screen):
         yield Header()
         with VerticalScroll(classes="panel"):
             yield Static("Select a weapon below, then fill in the sign-out details.", classes="stats")
-            yield DataTable(id="weapons_table", cursor_type="row")
+            yield SortableDataTable(id="weapons_table", cursor_type="row")
             with Vertical(classes="form-box"):
                 yield Select([], id="personnel", prompt="Select personnel")
                 yield Input(placeholder="New Personnel... (e.g. CPT Smith)", id="new_personnel")
@@ -53,7 +54,7 @@ class SignOutScreen(Screen):
                 weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
                 key=str(weapon["id"]),
             )
-        sortable.reset_sort_state(table)
+        table.reset_sort_state()
         # Explicit call, not just reliance on RowHighlighted - that message is
         # posted asynchronously and isn't guaranteed to arrive right after
         # clear()/add_row() (see CLAUDE.md's "Known layout gotcha" #3).
@@ -65,11 +66,11 @@ class SignOutScreen(Screen):
         weapon = db.get_weapon(self.app.conn, int(event.row_key.value))
         self._apply_mal_default(weapon)
 
-    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        sortable.handle_header_selected(event)
+    def on_sortable_data_table_sorted(self, event: SortableDataTable.Sorted) -> None:
         if event.data_table.id == "weapons_table":
             # Re-sync the auto-fill to whichever weapon the cursor now sits
-            # on - sorting can move a different weapon under it.
+            # on - sorting (by click or by the keyboard bindings) can move a
+            # different weapon under it.
             self._apply_mal_default(self._selected_weapon())
 
     def _apply_mal_default(self, weapon) -> None:

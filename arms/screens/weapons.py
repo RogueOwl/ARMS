@@ -9,7 +9,8 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
-from arms import db, sortable
+from arms import db
+from arms.sortable import SortableDataTable
 
 STATUS_LABELS = {
     "in_arms_room": "In Arms Room",
@@ -150,7 +151,7 @@ class WeaponsScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
-            yield DataTable(id="weapons_table", cursor_type="row")
+            yield SortableDataTable(id="weapons_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Add Weapon(s)", id="add", variant="primary")
                 yield Button("Edit Selected", id="edit")
@@ -183,10 +184,7 @@ class WeaponsScreen(Screen):
                 weapon["notes"] or "",
                 key=str(weapon["id"]),
             )
-        sortable.reset_sort_state(table)
-
-    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        sortable.handle_header_selected(event)
+        table.reset_sort_state()
 
     def _selected_weapon(self):
         table = self.query_one("#weapons_table", DataTable)

@@ -7,8 +7,9 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static, Switch
 
-from arms import db, sortable
+from arms import db
 from arms.screens.personnel import format_personnel_display
+from arms.sortable import SortableDataTable
 
 
 class SignInScreen(Screen):
@@ -18,7 +19,7 @@ class SignInScreen(Screen):
         yield Header()
         with VerticalScroll(classes="panel"):
             yield Static("Select a signed-out weapon below, then record its return.", classes="stats")
-            yield DataTable(id="signouts_table", cursor_type="row")
+            yield SortableDataTable(id="signouts_table", cursor_type="row")
             with Vertical(classes="form-box"):
                 yield Input(placeholder="Signed in on (YYYY-MM-DD)", id="signed_in_at")
                 yield Input(placeholder="Condition at sign-in", id="condition_in")
@@ -60,10 +61,7 @@ class SignInScreen(Screen):
                 s["stock_number"], s["serial_number"], s["nomenclature"],
                 personnel_display, s["signed_out_at"], key=str(s["id"]),
             )
-        sortable.reset_sort_state(table)
-
-    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        sortable.handle_header_selected(event)
+        table.reset_sort_state()
 
     def _selected_signout_id(self) -> int | None:
         table = self.query_one("#signouts_table", DataTable)

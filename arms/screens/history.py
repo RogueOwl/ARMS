@@ -7,8 +7,9 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Static
 
-from arms import db, sortable
+from arms import db
 from arms.screens.personnel import format_personnel_display
+from arms.sortable import SortableDataTable
 
 
 class HistoryScreen(Screen):
@@ -24,9 +25,9 @@ class HistoryScreen(Screen):
             yield Static(id="title", classes="stats")
             yield Static(id="optics", classes="stats")
             yield Static("Sign-out history:", classes="stats")
-            yield DataTable(id="signout_history", cursor_type="row")
+            yield SortableDataTable(id="signout_history", cursor_type="row")
             yield Static("Service history:", classes="stats")
-            yield DataTable(id="service_history", cursor_type="row")
+            yield SortableDataTable(id="service_history", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Back", id="back")
         yield Footer()
@@ -63,7 +64,7 @@ class HistoryScreen(Screen):
                 s["signed_in_at"] or "-", s["signed_in_by_name"] or "-",
                 s["condition_out"] or "", s["condition_in"] or "",
             )
-        sortable.reset_sort_state(signout_table)
+        signout_table.reset_sort_state()
 
         service_table = self.query_one("#service_history", DataTable)
         service_table.clear()
@@ -73,10 +74,7 @@ class HistoryScreen(Screen):
                 s["closed_at"] or "-", s["closed_by_name"] or "-",
                 s["resolution"] or "", s["status"],
             )
-        sortable.reset_sort_state(service_table)
-
-    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        sortable.handle_header_selected(event)
+        service_table.reset_sort_state()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":

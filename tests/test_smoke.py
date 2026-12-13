@@ -471,6 +471,67 @@ async def _run_maintenance_batch_select_survives_header_sort():
                 "the unselected weapon should not have been sent to maintenance"
 
 
+def test_maintenance_batch_select_survives_keyboard_sort():
+    with _redirected_banner_path():
+        asyncio.run(_run_maintenance_batch_select_survives_keyboard_sort())
+
+
+async def _run_maintenance_batch_select_survives_keyboard_sort():
+    """Same regression as test_maintenance_batch_select_survives_header_sort,
+    but sorting via the ']' keyboard binding instead of a header click - the
+    table already has focus here (MaintenanceScreen auto-focuses it), so no
+    pilot.click is used anywhere near the table."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            _db.create_weapon(app.conn, "C003", "ZZZ-1", "M4 Carbine")
+            _db.create_weapon(app.conn, "A001", "ZZZ-3", "M4 Carbine")
+            _db.create_weapon(app.conn, "B002", "ZZZ-2", "M4 Carbine")
+
+            await pilot.click("#maintenance")
+            await pilot.pause()
+            table = app.screen.query_one("#weapons_table", DataTable)
+            assert [str(table.get_cell_at((r, 2))) for r in range(3)] == ["ZZZ-3", "ZZZ-2", "ZZZ-1"], \
+                "default order should be by stock number: A001, B002, C003"
+
+            # Columns are Sel(0), Stock #(1), Serial(2), Nomenclature(3);
+            # two ']' presses move from Stock # to Serial and sort by it.
+            await pilot.press("]")
+            await pilot.pause()
+            await pilot.press("]")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 2))) for r in range(3)] == ["ZZZ-1", "ZZZ-2", "ZZZ-3"], \
+                "']' pressed twice should land on and sort by the Serial column"
+
+            table.reset_selection(0)
+            await pilot.pause()
+            await pilot.press("shift+down")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "*", ""]
+
+            await pilot.click("#send")
+            await pilot.pause()
+            app.screen.query_one("#description", Input).value = "scheduled service"
+            await pilot.click("#send")
+            await pilot.pause()
+
+            records = _db.list_open_service_records(app.conn)
+            sent_serials = {r["serial_number"] for r in records}
+            assert sent_serials == {"ZZZ-1", "ZZZ-2"}, \
+                f"expected the two rows actually selected post-sort (ZZZ-1, ZZZ-2), got {sent_serials}"
+
+            remaining_weapon = _db.get_weapon_by_serial(app.conn, "ZZZ-3")
+            assert remaining_weapon["status"] == "in_arms_room", \
+                "the unselected weapon should not have been sent to maintenance"
+
+
 def test_quick_sign_out_to_new_personnel():
     with _redirected_banner_path():
         asyncio.run(_run_quick_sign_out_to_new_personnel())
@@ -895,3 +956,60 @@ async def _run_weapons_table_sorts_by_stock_number_then_header_click():
             table = app.screen.query_one("#weapons_table", DataTable)
             assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-2", "AAA-3", "AAA-1"], \
                 "reloading the screen should reset to the stock_number default order"
+
+
+def test_weapons_table_sorts_via_keyboard_only():
+    with _redirected_banner_path():
+        asyncio.run(_run_weapons_table_sorts_via_keyboard_only())
+
+
+async def _run_weapons_table_sorts_via_keyboard_only():
+    """This is a TUI that may run on a headless box with no mouse at all -
+    ']'/'[' (cycle which column is sorted) and 'r' (reverse it) must be able
+    to do everything a header click can, driven here purely via pilot.press,
+    no pilot.click anywhere near the table."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            _db.create_weapon(app.conn, "R006", "AAA-1", "M4 Carbine")
+            _db.create_weapon(app.conn, "R005", "AAA-3", "M4 Carbine")
+            _db.create_weapon(app.conn, "", "AAA-2", "M4 Carbine")
+
+            await pilot.click("#weapons")
+            await pilot.pause()
+            table = app.screen.query_one("#weapons_table", DataTable)
+            # WeaponsScreen doesn't auto-focus its table (only Maintenance
+            # does, for its own multi-select reasons) - a keyboard-only user
+            # would Tab onto it; do the same here instead of clicking it.
+            table.focus()
+            await pilot.pause()
+
+            assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-2", "AAA-3", "AAA-1"], \
+                "default order should be stock_number, falling back to serial_number when blank"
+
+            # ']' moves from column 0 (Stock #) to column 1 (Serial) and
+            # sorts ascending by it.
+            await pilot.press("]")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-1", "AAA-2", "AAA-3"], \
+                "']' should move to the Serial column and sort ascending by it"
+
+            # 'r' reverses the current column (Serial) in place, without
+            # moving to a different column.
+            await pilot.press("r")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-3", "AAA-2", "AAA-1"], \
+                "'r' should reverse the currently-sorted column"
+
+            # '[' moves back - from Serial, one step back is Stock #ascending.
+            await pilot.press("[")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-2", "AAA-3", "AAA-1"], \
+                "'[' should move back to the Stock # column and sort ascending by it"

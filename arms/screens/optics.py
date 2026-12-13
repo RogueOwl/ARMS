@@ -7,7 +7,8 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
-from arms import db, sortable
+from arms import db
+from arms.sortable import SortableDataTable
 
 
 class AddOpticModal(ModalScreen[bool]):
@@ -93,7 +94,7 @@ class OpticsScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
-            yield DataTable(id="optics_table", cursor_type="row")
+            yield SortableDataTable(id="optics_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Add Optic", id="add", variant="primary")
                 yield Button("Assign to Weapon", id="assign")
@@ -120,10 +121,7 @@ class OpticsScreen(Screen):
                 str(o["id"]), o["serial_number"], o["optic_type"], assigned_to,
                 o["notes"] or "", key=str(o["id"]),
             )
-        sortable.reset_sort_state(table)
-
-    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        sortable.handle_header_selected(event)
+        table.reset_sort_state()
 
     def _selected_optic(self):
         table = self.query_one("#optics_table", DataTable)

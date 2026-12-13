@@ -9,7 +9,8 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
-from arms import db, sortable
+from arms import db
+from arms.sortable import SortableDataTable
 
 # Ranks are conventionally written in all-caps, 2-4 characters, sometimes
 # with a digit (1LT, CPT, WO1, SSG, ...), which is enough to tell a leading
@@ -110,7 +111,7 @@ class PersonnelScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
-            yield DataTable(id="personnel_table", cursor_type="row")
+            yield SortableDataTable(id="personnel_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Add Personnel", id="add", variant="primary")
                 yield Button("Edit Selected", id="edit")
@@ -134,10 +135,7 @@ class PersonnelScreen(Screen):
                 str(p["id"]), p["full_name"], p["rank"] or "", p["section"] or "",
                 "Yes" if p["active"] else "No", key=str(p["id"]),
             )
-        sortable.reset_sort_state(table)
-
-    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        sortable.handle_header_selected(event)
+        table.reset_sort_state()
 
     def _selected_personnel(self):
         table = self.query_one("#personnel_table", DataTable)
