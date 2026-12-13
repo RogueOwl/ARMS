@@ -131,7 +131,8 @@ point every login at the same database file so history stays consistent.
   recognizes a short all-caps/digit token like `CPT`, `1LT`, `WO1`) and
   signs the weapon out to them as soon as you click Sign Out (or just
   press Enter in that field). Fill in their section later from the
-  Personnel screen.
+  Personnel screen. That field locks itself (and clears) once you pick
+  someone from the dropdown above it instead, so the two don't conflict.
 - **Armorers** - the people operating ARMS itself. Every sign-out, sign-in,
   and service record is attributed to the logged-in armorer.
 - **Sign Out / Sign In** - signing a weapon out to a person and back in,

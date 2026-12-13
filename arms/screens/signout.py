@@ -77,6 +77,23 @@ class SignOutScreen(Screen):
         if event.input.id == "new_personnel":
             self._do_signout()
 
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id != "personnel":
+            return
+        new_personnel = self.query_one("#new_personnel", Input)
+        # Select.BLANK (a leftover legacy sentinel equal to False) only
+        # covers the pristine never-touched state - after an explicit
+        # .clear() (or picking the blank prompt again) the value becomes
+        # Select.NULL instead, which doesn't equal BLANK. is_blank checks
+        # against NULL and is the one reliable way to ask "nothing picked".
+        picked_existing = not event.select.is_blank()
+        new_personnel.disabled = picked_existing
+        if picked_existing:
+            # Locked, not just visually disabled - clear it so stale text
+            # can't end up used if the dropdown gets reset back to blank
+            # later without the field being re-typed.
+            new_personnel.value = ""
+
     def _do_signout(self) -> None:
         error = self.query_one("#error", Label)
         weapon = self._selected_weapon()
@@ -92,10 +109,11 @@ class SignOutScreen(Screen):
             rank, full_name = parse_rank_and_name(new_personnel_text)
             personnel_id = db.create_personnel(self.app.conn, full_name, rank, "")
         else:
-            personnel_id = self.query_one("#personnel", Select).value
-            if personnel_id is None or personnel_id == Select.BLANK:
+            select = self.query_one("#personnel", Select)
+            if select.is_blank():
                 error.update("Select personnel, or type a name under New Personnel...")
                 return
+            personnel_id = select.value
 
         signed_out_at = self.query_one("#signed_out_at", Input).value.strip() or db.now_str()
         expected_return = self.query_one("#expected_return", Input).value.strip() or None

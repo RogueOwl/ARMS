@@ -568,3 +568,92 @@ async def _run_sign_in_with_send_to_maintenance_flag():
             assert service_table.row_count == 1, \
                 "the flagged weapon should appear in the Maintenance screen's service records"
             assert str(service_table.get_cell_at((0, 1))) == "M001"
+
+
+def test_sign_out_locks_new_personnel_when_existing_selected():
+    with _redirected_banner_path():
+        asyncio.run(_run_sign_out_locks_new_personnel_when_existing_selected())
+
+
+async def _run_sign_out_locks_new_personnel_when_existing_selected():
+    """Regression/feature test: picking someone from the "Select personnel"
+    dropdown should lock (disable) the "New Personnel..." field and clear
+    any stale text in it; deselecting should unlock it again."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            await pilot.click("#weapons")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause()
+            app.screen.query_one("#stock_number", Input).value = "L001"
+            app.screen.query_one("#serial", Input).value = "LSN-1"
+            app.screen.query_one("#nomenclature", Input).value = "M4 Carbine"
+            await pilot.click("#add")
+            await pilot.pause()
+            await pilot.click("#back")
+            await pilot.pause()
+
+            await pilot.click("#personnel")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause()
+            app.screen.query_one("#full_name", Input).value = "Rivera"
+            await pilot.click("#add")
+            await pilot.pause()
+            await pilot.click("#back")
+            await pilot.pause()
+
+            await pilot.click("#signout")
+            await pilot.pause()
+            new_personnel = app.screen.query_one("#new_personnel", Input)
+            select = app.screen.query_one("#personnel", Select)
+            assert not new_personnel.disabled, "New Personnel... should start unlocked"
+
+            new_personnel.value = "CPT Smith"
+            select.value = 1
+            await pilot.pause()
+            assert new_personnel.disabled, \
+                "picking an existing person should lock New Personnel..."
+            assert new_personnel.value == "", \
+                "locking should clear any stale text already typed there"
+
+            select.clear()
+            await pilot.pause()
+            assert not new_personnel.disabled, \
+                "deselecting should unlock New Personnel... again"
+
+            # Regression: after an explicit .clear(), Select.value becomes
+            # Select.NULL, not Select.BLANK (a different, non-equal sentinel)
+            # - a naive `value == Select.BLANK` check misses this and lets a
+            # NoSelection object reach db.open_signout(), crashing with
+            # sqlite3.ProgrammingError instead of showing a validation error.
+            app.screen.query_one("#condition_out", Input).value = "serviceable"
+            await pilot.click("#signout")
+            await pilot.pause()
+            assert "select personnel" in str(app.screen.query_one("#error", Label).content).lower(), \
+                "clearing the dropdown then signing out should show a validation error, not crash"
+            assert _db.list_open_signouts(app.conn) == [], \
+                "the rejected attempt should not have created a sign-out"
+
+            # And the dropdown-selected path still works end to end. A real
+            # sleep (not pilot.pause()) breaks the double-click coalescing
+            # window between this and the previous "Sign Out" click at the
+            # same screen position (see CLAUDE.md's "Known layout gotcha").
+            await asyncio.sleep(0.6)
+            select.value = 1
+            app.screen.query_one("#condition_out", Input).value = "serviceable"
+            await pilot.click("#signout")
+            await pilot.pause()
+
+            weapon = _db.get_weapon_by_serial(app.conn, "LSN-1")
+            open_signout = _db.get_open_signout_for_item(app.conn, weapon["id"])
+            assert open_signout is not None
+            assert open_signout["personnel_id"] == 1
