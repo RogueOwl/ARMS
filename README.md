@@ -140,11 +140,13 @@ point every login at the same database file so history stays consistent.
   pre-filled with today but editable, for back-dating entries.
 - **Maintenance** - open/close service records against a weapon, with a
   description, who performed the work, and resolution notes. The
-  opened/closed dates are likewise pre-filled but editable. To send
-  several weapons in for a regular service at once, hold Shift and use
-  Up/Down or PageUp/PageDown to extend the selection over the weapons
-  you want (marked with a `*`), then Send to Maintenance - the same
-  description/performed-by applies to all of them.
+  opened/closed dates are likewise pre-filled but editable. Both lists -
+  weapons in the arms room (for sending to maintenance) and open service
+  records (for returning to service) - support the same batch
+  multi-select: hold Shift and use Up/Down or PageUp/PageDown to extend
+  the selection over several at once (marked with a `*`), then Send to
+  Maintenance or Return to Service - the same description/performed-by
+  or resolution applies to all of them.
 - **History** - the full sign-out and service timeline for a single
   weapon, for accountability and audits.
 

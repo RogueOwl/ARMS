@@ -147,13 +147,22 @@ class OpenServiceModal(ModalScreen[bool]):
 
 
 class CloseServiceModal(ModalScreen[bool]):
-    def __init__(self, record_row) -> None:
+    """Takes a list of service records so a batch can be returned to
+    service together with one shared resolution, same convention as
+    OpenServiceModal."""
+
+    def __init__(self, record_rows: list) -> None:
         super().__init__()
-        self.record_row = record_row
+        self.record_rows = record_rows
 
     def compose(self) -> ComposeResult:
+        if len(self.record_rows) == 1:
+            title = f"Return to Service - {self.record_rows[0]['serial_number']}"
+        else:
+            serials = ", ".join(r["serial_number"] for r in self.record_rows)
+            title = f"Return {len(self.record_rows)} Weapons to Service - {serials}"
         with Vertical(classes="form-box"):
-            yield Static(f"Return to Service - {self.record_row['serial_number']}", classes="stats")
+            yield Static(title, classes="stats")
             yield Input(placeholder="Closed on (YYYY-MM-DD)", id="closed_at")
             yield Input(placeholder="Resolution notes", id="resolution")
             with Horizontal(classes="actions"):
@@ -169,9 +178,10 @@ class CloseServiceModal(ModalScreen[bool]):
             return
         closed_at = self.query_one("#closed_at", Input).value.strip() or db.now_str()
         resolution = self.query_one("#resolution", Input).value.strip()
-        db.close_service_record(
-            self.app.conn, self.record_row["id"], self.app.current_user["id"], closed_at, resolution
-        )
+        for record_row in self.record_rows:
+            db.close_service_record(
+                self.app.conn, record_row["id"], self.app.current_user["id"], closed_at, resolution
+            )
         self.dismiss(True)
 
 
@@ -181,6 +191,7 @@ class MaintenanceScreen(Screen):
     def __init__(self) -> None:
         super().__init__()
         self._weapons_in_room: list = []
+        self._open_service_records: list = []
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -194,8 +205,12 @@ class MaintenanceScreen(Screen):
             with Horizontal(classes="actions"):
                 yield Button("Send to Maintenance", id="send", variant="primary")
 
-            yield Static("Open service records (select to return to service):", classes="stats")
-            yield DataTable(id="service_table", cursor_type="row")
+            yield Static(
+                "Open service records (Shift+Up/Down or Shift+PageUp/PageDown to "
+                "select several, then return them to service together):",
+                classes="stats",
+            )
+            yield SelectableDataTable(id="service_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Return to Service", id="return", variant="primary")
                 yield Button("Back", id="back")
@@ -205,11 +220,11 @@ class MaintenanceScreen(Screen):
         self.query_one("#weapons_table", SelectableDataTable).add_columns(
             "Sel", "Stock #", "Serial", "Nomenclature"
         )
-        self.query_one("#service_table", DataTable).add_columns(
-            "Stock #", "Serial", "Nomenclature", "Opened At", "Description", "Performed By"
+        self.query_one("#service_table", SelectableDataTable).add_columns(
+            "Sel", "Stock #", "Serial", "Nomenclature", "Opened At", "Description", "Performed By"
         )
         self._reload()
-        # Shift+Up/Down only reach the table's bindings while it has focus -
+        # Shift+Up/Down only reach a table's bindings while it has focus -
         # without this, a user would have to click/Tab onto it first before
         # multi-select would work at all.
         self.query_one("#weapons_table", SelectableDataTable).focus()
@@ -230,14 +245,17 @@ class MaintenanceScreen(Screen):
         table.reset_selection(0)
         self._render_selection(table)
 
-        service_table = self.query_one("#service_table", DataTable)
+        self._open_service_records = db.list_open_service_records(self.app.conn)
+        service_table = self.query_one("#service_table", SelectableDataTable)
         service_table.clear()
-        for rec in db.list_open_service_records(self.app.conn):
+        for rec in self._open_service_records:
             service_table.add_row(
-                rec["stock_number"], rec["serial_number"], rec["nomenclature"],
+                "", rec["stock_number"], rec["serial_number"], rec["nomenclature"],
                 rec["opened_at"], rec["description"], rec["performed_by"] or "",
                 key=str(rec["id"]),
             )
+        service_table.reset_selection(0)
+        self._render_selection(service_table)
 
     def on_selectable_data_table_selection_changed(
         self, event: SelectableDataTable.SelectionChanged
@@ -249,13 +267,6 @@ class MaintenanceScreen(Screen):
             marker = "*" if row_index in table.selected_rows else ""
             table.update_cell_at(Coordinate(row_index, 0), marker, update_width=False)
 
-    def _selected_row_id(self, table_id: str) -> int | None:
-        table = self.query_one(table_id, DataTable)
-        if table.row_count == 0:
-            return None
-        row_key, _ = table.coordinate_to_cell_key(table.cursor_coordinate)
-        return int(row_key.value)
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":
             self.app.pop_screen()
@@ -265,12 +276,10 @@ class MaintenanceScreen(Screen):
             if weapons:
                 self.app.push_screen(OpenServiceModal(weapons), self._on_modal_result)
         elif event.button.id == "return":
-            record_id = self._selected_row_id("#service_table")
-            if record_id is not None:
-                record = next(
-                    r for r in db.list_open_service_records(self.app.conn) if r["id"] == record_id
-                )
-                self.app.push_screen(CloseServiceModal(record), self._on_modal_result)
+            table = self.query_one("#service_table", SelectableDataTable)
+            records = [self._open_service_records[i] for i in sorted(table.selected_rows)]
+            if records:
+                self.app.push_screen(CloseServiceModal(records), self._on_modal_result)
 
     def _on_modal_result(self, result: bool) -> None:
         if result:

@@ -192,8 +192,10 @@ async def _run_smoke():
             await pilot.pause()
             service_table = app.screen.query_one("#service_table", DataTable)
             assert service_table.row_count == 1, f"expected 1 open service record, got {service_table.row_count}"
-            assert str(service_table.get_cell_at((0, 0))) == "R005", \
+            assert str(service_table.get_cell_at((0, 1))) == "R005", \
                 "open service record list should show stock number, not the internal id"
+            assert str(service_table.get_cell_at((0, 0))) == "*", \
+                "the default single-row selection should be marked"
 
             await pilot.click("#return")
             await pilot.pause()
@@ -375,6 +377,29 @@ async def _run_maintenance_batch_select():
 
             weapons_table = app.screen.query_one("#weapons_table", DataTable)
             assert weapons_table.row_count == 0, "all 3 weapons should have left the arms-room list"
+
+            # Same multi-select mechanics apply to the open-service-records
+            # table: select 2 of the 3 and return them to service together,
+            # leaving the third one still in maintenance.
+            service_table = app.screen.query_one("#service_table", DataTable)
+            assert service_table.row_count == 3
+            service_table.focus()
+            await pilot.pause()
+            await pilot.press("shift+down")
+            await pilot.pause()
+            assert [str(service_table.get_cell_at((r, 0))) for r in range(3)] == ["*", "*", ""], \
+                "shift+down on the service-records table should extend the selection there too"
+
+            await pilot.click("#return")
+            await pilot.pause()
+            app.screen.query_one("#resolution", Input).value = "inspected and cleared"
+            await pilot.click("#close")
+            await pilot.pause()
+
+            remaining = _db.list_open_service_records(app.conn)
+            assert len(remaining) == 1, f"expected 1 service record left open, got {len(remaining)}"
+            assert remaining[0]["serial_number"] == "BSN-3", \
+                "only the unselected weapon should still be in maintenance"
 
 
 def test_quick_sign_out_to_new_personnel():
