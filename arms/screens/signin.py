@@ -8,6 +8,7 @@ from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static, Switch
 
 from arms import db
+from arms.screens.personnel import format_personnel_display
 
 
 class SignInScreen(Screen):
@@ -44,9 +45,12 @@ class SignInScreen(Screen):
         table = self.query_one("#signouts_table", DataTable)
         table.clear()
         for s in db.list_open_signouts(self.app.conn):
+            personnel_display = format_personnel_display(
+                s["personnel_name"], s["personnel_rank"] or "", s["personnel_section"] or ""
+            )
             table.add_row(
                 s["stock_number"], s["serial_number"], s["nomenclature"],
-                s["personnel_name"], s["signed_out_at"], key=str(s["id"]),
+                personnel_display, s["signed_out_at"], key=str(s["id"]),
             )
 
     def _selected_signout_id(self) -> int | None:

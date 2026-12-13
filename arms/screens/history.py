@@ -8,6 +8,7 @@ from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Static
 
 from arms import db
+from arms.screens.personnel import format_personnel_display
 
 
 class HistoryScreen(Screen):
@@ -54,8 +55,11 @@ class HistoryScreen(Screen):
         signout_table = self.query_one("#signout_history", DataTable)
         signout_table.clear()
         for s in signouts:
+            personnel_display = format_personnel_display(
+                s["personnel_name"], s["personnel_rank"] or "", s["personnel_section"] or ""
+            )
             signout_table.add_row(
-                s["personnel_name"], s["signed_out_at"], s["signed_out_by_name"],
+                personnel_display, s["signed_out_at"], s["signed_out_by_name"],
                 s["signed_in_at"] or "-", s["signed_in_by_name"] or "-",
                 s["condition_out"] or "", s["condition_in"] or "",
             )

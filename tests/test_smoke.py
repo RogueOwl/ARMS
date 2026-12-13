@@ -75,7 +75,7 @@ async def _run_smoke():
             await pilot.pause()
             await pilot.click("#add")
             await pilot.pause()
-            app.screen.query_one("#full_name", Input).value = "SPC Smith"
+            app.screen.query_one("#full_name", Input).value = "Smith"
             await pilot.click("#add")
             await pilot.pause()
             ptable = app.screen.query_one("#personnel_table", DataTable)
@@ -83,6 +83,7 @@ async def _run_smoke():
 
             await pilot.click("#edit")
             await pilot.pause()
+            app.screen.query_one("#rank", Input).value = "SGT"
             app.screen.query_one("#section", Input).value = "1st Platoon"
             await pilot.click("#save")
             await pilot.pause()
@@ -147,6 +148,8 @@ async def _run_smoke():
             assert so_table.row_count == 1, f"expected 1 open signout, got {so_table.row_count}"
             assert str(so_table.get_cell_at((0, 0))) == "R005", \
                 "sign-in list should show stock number, not the internal id"
+            assert str(so_table.get_cell_at((0, 3))) == "SGT Smith (1st Platoon)", \
+                "sign-in list should show 'Rank Name (Section)', not just the name"
             signed_in_at_input = app.screen.query_one("#signed_in_at", Input)
             assert signed_in_at_input.value, "signed_in_at should be pre-filled with the current date"
             signed_in_at_input.value = "2026-01-02"
@@ -200,6 +203,8 @@ async def _run_smoke():
             sv_table = app.screen.query_one("#service_history", DataTable)
             assert sh_table.row_count == 1, f"expected 1 signout history row, got {sh_table.row_count}"
             assert sv_table.row_count == 1, f"expected 1 service history row, got {sv_table.row_count}"
+            assert str(sh_table.get_cell_at((0, 0))) == "SGT Smith (1st Platoon)", \
+                "weapon history should show 'Rank Name (Section)', not just the name"
             assert str(sh_table.get_cell_at((0, 1))) == "2026-01-01"
             assert str(sh_table.get_cell_at((0, 3))) == "2026-01-02"
             assert str(sv_table.get_cell_at((0, 0))) == "2026-01-03"

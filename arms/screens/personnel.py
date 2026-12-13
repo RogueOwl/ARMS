@@ -10,6 +10,16 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Sta
 from arms import db
 
 
+def format_personnel_display(full_name: str, rank: str, section: str) -> str:
+    """'Rank Name (Section)', gracefully dropping whichever part is blank -
+    used anywhere personnel show up outside the Personnel screen's own table
+    (which already breaks rank/section into their own columns)."""
+    display = f"{rank} {full_name}".strip() if rank else full_name
+    if section:
+        display += f" ({section})"
+    return display
+
+
 class AddPersonnelModal(ModalScreen[bool]):
     """Full name is the only required field, so this stays fast to use mid sign-out."""
 

@@ -327,7 +327,8 @@ def get_open_signout_for_item(conn, item_id: int):
 
 def list_open_signouts(conn):
     return conn.execute(
-        """SELECT s.*, w.stock_number, w.serial_number, w.nomenclature, p.full_name AS personnel_name
+        """SELECT s.*, w.stock_number, w.serial_number, w.nomenclature,
+                  p.full_name AS personnel_name, p.rank AS personnel_rank, p.section AS personnel_section
            FROM signouts s
            JOIN weapons w ON w.id = s.item_id
            JOIN personnel p ON p.id = s.personnel_id
@@ -353,7 +354,7 @@ def close_signout(
 
 def item_history(conn, item_id: int):
     signouts = conn.execute(
-        """SELECT s.*, p.full_name AS personnel_name,
+        """SELECT s.*, p.full_name AS personnel_name, p.rank AS personnel_rank, p.section AS personnel_section,
                   u1.username AS signed_out_by_name, u2.username AS signed_in_by_name
            FROM signouts s
            JOIN personnel p ON p.id = s.personnel_id

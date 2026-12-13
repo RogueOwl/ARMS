@@ -8,7 +8,7 @@ from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
 from arms import db
-from arms.screens.personnel import AddPersonnelModal
+from arms.screens.personnel import AddPersonnelModal, format_personnel_display
 
 
 class SignOutScreen(Screen):
@@ -54,7 +54,10 @@ class SignOutScreen(Screen):
 
     def _reload_personnel(self) -> None:
         select = self.query_one("#personnel", Select)
-        options = [(p["full_name"], p["id"]) for p in db.list_personnel(self.app.conn)]
+        options = [
+            (format_personnel_display(p["full_name"], p["rank"] or "", p["section"] or ""), p["id"])
+            for p in db.list_personnel(self.app.conn)
+        ]
         select.set_options(options)
 
     def _selected_weapon(self):
