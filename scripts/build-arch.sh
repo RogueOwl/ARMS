@@ -35,6 +35,11 @@ if [[ -z "${ARMS_ARCH_FORCE_CONTAINER:-}" ]] && command -v makepkg >/dev/null 2>
 
     sed "s/__VERSION__/$VERSION/" "$PACKAGING_DIR/PKGBUILD.in" > "$PACKAGING_DIR/PKGBUILD"
 
+    # The PKGBUILD pip-installs straight from the repo, and setuptools will
+    # reuse a stale build/lib from an earlier build instead of the current
+    # source - packaging old code. It's only a gitignored build cache.
+    rm -rf "$REPO_ROOT/build"
+
     (cd "$PACKAGING_DIR" && makepkg -f --noconfirm)
 
     mv "$PACKAGING_DIR"/arms-tui-*.pkg.tar.* "$DIST_DIR/"
@@ -66,7 +71,7 @@ VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml',
         # makepkg refuses to run as root, so build as an unprivileged user.
         useradd -m builder
         cp -r /src /build-src
-        rm -rf /build-src/.git /build-src/.venv /build-src/dist /build-src/*.egg-info
+        rm -rf /build-src/.git /build-src/.venv /build-src/dist /build-src/build /build-src/*.egg-info
         sed "s/__VERSION__/$VERSION/" /build-src/packaging/PKGBUILD.in > /build-src/packaging/PKGBUILD
         chown -R builder:builder /build-src
 

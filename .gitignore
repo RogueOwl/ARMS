@@ -11,3 +11,5 @@ packaging/PKGBUILD
 packaging/src/
 packaging/pkg/
 *.pkg.tar.*
+packaging/arms-tui.spec
+*.rpm

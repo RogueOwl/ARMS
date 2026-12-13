@@ -52,3 +52,20 @@ jobs:
         with:
           name: arms-tui-pkg
           path: dist/*.pkg.tar.*
+
+  build-rpm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build Fedora RPM
+        run: ./scripts/build-rpm.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arms-tui-rpm
+          path: dist/*.rpm

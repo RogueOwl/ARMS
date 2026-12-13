@@ -42,7 +42,7 @@ mkdir -p "$DIST_DIR"
         # paths and needs to write arms_tui.egg-info next to pyproject.toml,
         # but /src is mounted read-only.
         cp -r /src /build/src
-        rm -rf /build/src/.git /build/src/.venv /build/src/dist /build/src/*.egg-info
+        rm -rf /build/src/.git /build/src/.venv /build/src/dist /build/src/build /build/src/*.egg-info
 
         python3 -m venv --copies "$VENV_DIR"
         "$VENV_DIR/bin/pip" install --no-cache-dir --quiet /build/src

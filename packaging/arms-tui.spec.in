@@ -1,0 +1,64 @@
+# Generated into arms-tui.spec by scripts/build-rpm.sh (__VERSION__ substituted).
+# Same vendored-venv approach as the .deb and Arch packages: a private venv
+# (Textual + arms) under /usr/lib/arms-tui, with a thin /usr/bin/arms launcher.
+
+# Vendored interpreter: no debuginfo split, and skip the post-install
+# stripping / bytecompiling / shebang mangling, none of which make sense
+# for a copied venv (same reasoning as the PKGBUILD's '!debug' '!strip').
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+# No %changelog to take a reproducible-build date from; don't warn about it.
+%global source_date_epoch_from_changelog 0
+
+# Don't advertise the vendored Python packages as system-wide Provides, and
+# don't emit python3.Xdist(...) Requires for them (nothing else would
+# provide them, since they're bundled). The venv's copied python binary is
+# still scanned, so the real libpython soname dependency is kept.
+%global __provides_exclude_from ^/usr/lib/arms-tui/.*$
+%global __requires_exclude_from ^/usr/lib/arms-tui/venv/lib/.*$
+
+Name:           arms-tui
+Version:        __VERSION__
+Release:        1%{?dist}
+Summary:        Arms Room Management System - terminal UI for tracking arms room equipment
+License:        MIT
+URL:            https://github.com/RogueOwl/ARMS
+Requires:       python3
+
+%description
+ARMS (Arms Room Management System) is a terminal UI for tracking arms room
+equipment: weapons by serial number, sign-out/sign-in history, optics
+assigned to weapons, and maintenance records. Data is stored in a local
+SQLite file.
+
+%build
+# ARMS_SRC is the writable copy of the repo prepared by build-rpm.sh.
+python3 -m venv --copies venv
+venv/bin/pip install --no-cache-dir --quiet "$ARMS_SRC"
+find venv -name "__pycache__" -type d -exec rm -rf {} +
+venv/bin/pip uninstall -y --quiet pip setuptools wheel || true
+# Console scripts (venv/bin/arms, pygmentize, ...) and activate* carry
+# shebangs/paths pointing at this build directory. They're never used (the
+# launcher runs venv/bin/python -m arms), but rpm's dependency generator
+# would turn those shebangs into an uninstallable Requires on the build
+# path, so drop everything in bin/ except the interpreter itself.
+find venv/bin -mindepth 1 ! -name 'python*' -exec rm -rf {} +
+
+%install
+install -dm755 %{buildroot}/usr/lib/%{name} %{buildroot}%{_bindir}
+# Built in the build dir and copied in (rather than created directly in the
+# buildroot), so no buildroot path gets baked into pyvenv.cfg/shebangs and
+# rpmbuild's check-buildroot stays happy.
+cp -a venv %{buildroot}/usr/lib/%{name}/venv
+install -Dm644 "$ARMS_SRC/LICENSE" %{buildroot}%{_licensedir}/%{name}/LICENSE
+
+cat > %{buildroot}%{_bindir}/arms <<'WRAPPER'
+#!/bin/sh
+exec /usr/lib/arms-tui/venv/bin/python -m arms "$@"
+WRAPPER
+chmod 755 %{buildroot}%{_bindir}/arms
+
+%files
+%license %{_licensedir}/%{name}/LICENSE
+%{_bindir}/arms
+/usr/lib/%{name}
