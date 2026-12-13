@@ -9,6 +9,7 @@ gotcha" section for why app.run_test() uses a generous terminal size.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import tempfile
 from pathlib import Path
@@ -20,19 +21,28 @@ from arms import db as _db
 from arms.app import ArmsApp
 
 
-def test_full_workflow():
-    # Redirect the banner file so the Branding screen test below doesn't
-    # write to the real ~/.config/arms/banner.txt on whatever machine runs this.
+@contextlib.contextmanager
+def _redirected_banner_path():
+    """Every test that boots ArmsApp must use this - LoginScreen/BootstrapScreen
+    read the real ~/.config/arms/banner.txt otherwise, and a custom banner there
+    (even just an oversized one, let alone a test writing to it) can push the
+    login form off-screen or pollute the real file. Not just for the Branding
+    screen test specifically - any test that reaches Bootstrap/Login needs this."""
     with tempfile.TemporaryDirectory() as banner_tmp:
         old_banner_path = os.environ.get("ARMS_BANNER_PATH")
         os.environ["ARMS_BANNER_PATH"] = str(Path(banner_tmp) / "banner.txt")
         try:
-            asyncio.run(_run_smoke())
+            yield
         finally:
             if old_banner_path is None:
                 os.environ.pop("ARMS_BANNER_PATH", None)
             else:
                 os.environ["ARMS_BANNER_PATH"] = old_banner_path
+
+
+def test_full_workflow():
+    with _redirected_banner_path():
+        asyncio.run(_run_smoke())
 
 
 async def _run_smoke():
@@ -166,8 +176,12 @@ async def _run_smoke():
             await pilot.pause()
             mweapons_table = app.screen.query_one("#weapons_table", DataTable)
             assert mweapons_table.row_count == 2
-            assert str(mweapons_table.get_cell_at((0, 0))) == "R005", \
+            assert str(mweapons_table.get_cell_at((0, 1))) == "R005", \
                 "maintenance weapon list should show stock number, not the internal id"
+            assert str(mweapons_table.get_cell_at((0, 0))) == "*", \
+                "the default single-row selection should be marked"
+            assert str(mweapons_table.get_cell_at((1, 0))) == "", \
+                "the unselected row should not be marked"
             await pilot.click("#send")
             await pilot.pause()
             opened_at_input = app.screen.query_one("#opened_at", Input)
@@ -282,3 +296,82 @@ async def _run_smoke():
             await pilot.pause()
             assert not _branding.get_banner_path().exists(), "reset should delete the custom banner file"
             assert app.screen.query_one("#banner_text", TextArea).text == ""
+
+
+def test_maintenance_batch_select():
+    with _redirected_banner_path():
+        asyncio.run(_run_maintenance_batch_select())
+
+
+async def _run_maintenance_batch_select():
+    """Dedicated test for Shift+Up/Down/PageUp/PageDown range-selecting
+    several weapons on the Maintenance screen and sending them to
+    maintenance together in one batch."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            await pilot.click("#weapons")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause()
+            app.screen.query_one("#stock_number", Input).value = "B001"
+            app.screen.query_one("#serial", Input).value = "BSN-1, BSN-2, BSN-3"
+            app.screen.query_one("#nomenclature", Input).value = "M4 Carbine"
+            await pilot.click("#add")
+            await pilot.pause()
+            await pilot.click("#back")
+            await pilot.pause()
+
+            await pilot.click("#maintenance")
+            await pilot.pause()
+            table = app.screen.query_one("#weapons_table", DataTable)
+            assert table.row_count == 3, f"expected 3 weapons, got {table.row_count}"
+
+            # Default: only the cursor's row (0) is selected.
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "", ""]
+
+            # Shift+Down twice extends the selection down to cover all 3 rows.
+            await pilot.press("shift+down")
+            await pilot.pause()
+            await pilot.press("shift+down")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "*", "*"], \
+                "shift+down should extend the selection to every row in between"
+
+            # Shift+Up once shrinks the selection back down by one row.
+            await pilot.press("shift+up")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "*", ""], \
+                "shift+up should shrink the selection back toward the anchor"
+
+            # Plain (non-shift) movement collapses the selection to a single row.
+            await pilot.press("down")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["", "", "*"], \
+                "plain movement should collapse the selection to just the new cursor row"
+
+            # Re-select all three and send them to maintenance together.
+            table.reset_selection(0)
+            await pilot.pause()
+            await pilot.press("shift+down")
+            await pilot.press("shift+down")
+            await pilot.pause()
+            await pilot.click("#send")
+            await pilot.pause()
+            app.screen.query_one("#description", Input).value = "scheduled service"
+            await pilot.click("#send")
+            await pilot.pause()
+
+            records = _db.list_open_service_records(app.conn)
+            assert len(records) == 3, f"expected all 3 weapons sent to maintenance together, got {len(records)}"
+            assert {r["serial_number"] for r in records} == {"BSN-1", "BSN-2", "BSN-3"}
+
+            weapons_table = app.screen.query_one("#weapons_table", DataTable)
+            assert weapons_table.row_count == 0, "all 3 weapons should have left the arms-room list"

@@ -3,21 +3,120 @@
 from __future__ import annotations
 
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.coordinate import Coordinate
+from textual.message import Message
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
 from arms import db
 
 
+class SelectableDataTable(DataTable):
+    """A DataTable with spreadsheet-style range multi-select: Shift+Up/Down/
+    PageUp/PageDown extend a selection from an anchor row to the cursor; plain
+    cursor movement (arrows, PageUp/Down, or a click) collapses it back to
+    just the row the cursor lands on. `selected_rows` holds the current
+    selection (row indices); posts `SelectionChanged` whenever it changes.
+
+    Deliberately doesn't use DataTable's own RowHighlighted message to detect
+    "was this plain movement or an extend?" - that message is posted
+    asynchronously, so a guard flag set/cleared around the synchronous action
+    call doesn't reliably cover it (confirmed: it does not). Everything here
+    happens synchronously within one action method call instead."""
+
+    class SelectionChanged(Message):
+        def __init__(self, data_table: "SelectableDataTable") -> None:
+            self.data_table = data_table
+            super().__init__()
+
+    BINDINGS = [
+        Binding("shift+up", "extend_up", "Extend selection up", show=False),
+        Binding("shift+down", "extend_down", "Extend selection down", show=False),
+        Binding("shift+pageup", "extend_page_up", "Extend selection page up", show=False),
+        Binding("shift+pagedown", "extend_page_down", "Extend selection page down", show=False),
+    ]
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.selected_rows: set[int] = set()
+        self._anchor_row: int | None = None
+
+    def reset_selection(self, row: int = 0) -> None:
+        """Jump the cursor to `row` and collapse the selection to just that
+        row. Unlike move_cursor() alone, this keeps the anchor in sync -
+        move_cursor() doesn't go through the action_cursor_* overrides, so it
+        would otherwise leave a stale anchor from whatever happened before."""
+        if self.row_count:
+            self.move_cursor(row=row, column=0)
+        self._anchor_row = row if self.row_count else None
+        self.selected_rows = {row} if self.row_count else set()
+        self.post_message(self.SelectionChanged(self))
+
+    def _collapse_to_cursor(self) -> None:
+        self._anchor_row = self.cursor_row
+        self.selected_rows = {self.cursor_row} if self.row_count else set()
+        self.post_message(self.SelectionChanged(self))
+
+    def action_cursor_up(self) -> None:
+        super().action_cursor_up()
+        self._collapse_to_cursor()
+
+    def action_cursor_down(self) -> None:
+        super().action_cursor_down()
+        self._collapse_to_cursor()
+
+    def action_page_up(self) -> None:
+        super().action_page_up()
+        self._collapse_to_cursor()
+
+    def action_page_down(self) -> None:
+        super().action_page_down()
+        self._collapse_to_cursor()
+
+    def _extend(self, *, direction: int, page: bool) -> None:
+        if self.row_count == 0:
+            return
+        if self._anchor_row is None:
+            self._anchor_row = self.cursor_row
+        if page:
+            super().action_page_up() if direction < 0 else super().action_page_down()
+        else:
+            super().action_cursor_up() if direction < 0 else super().action_cursor_down()
+        lo, hi = sorted((self._anchor_row, self.cursor_row))
+        self.selected_rows = set(range(lo, hi + 1))
+        self.post_message(self.SelectionChanged(self))
+
+    def action_extend_up(self) -> None:
+        self._extend(direction=-1, page=False)
+
+    def action_extend_down(self) -> None:
+        self._extend(direction=1, page=False)
+
+    def action_extend_page_up(self) -> None:
+        self._extend(direction=-1, page=True)
+
+    def action_extend_page_down(self) -> None:
+        self._extend(direction=1, page=True)
+
+
 class OpenServiceModal(ModalScreen[bool]):
-    def __init__(self, weapon_row) -> None:
+    """Takes a list of weapons so a batch (e.g. a regular service run) can be
+    sent to maintenance together with one shared description/performed-by."""
+
+    def __init__(self, weapon_rows: list) -> None:
         super().__init__()
-        self.weapon_row = weapon_row
+        self.weapon_rows = weapon_rows
 
     def compose(self) -> ComposeResult:
+        if len(self.weapon_rows) == 1:
+            title = f"Send to Maintenance - {self.weapon_rows[0]['serial_number']}"
+        else:
+            serials = ", ".join(w["serial_number"] for w in self.weapon_rows)
+            title = f"Send {len(self.weapon_rows)} Weapons to Maintenance - {serials}"
         with Vertical(classes="form-box"):
-            yield Static(f"Send to Maintenance - {self.weapon_row['serial_number']}", classes="stats")
+            yield Static(title, classes="stats")
             yield Input(placeholder="Opened on (YYYY-MM-DD)", id="opened_at")
             yield Input(placeholder="Description of issue", id="description")
             yield Input(placeholder="Performed by (shop/technician, optional)", id="performed_by")
@@ -39,10 +138,11 @@ class OpenServiceModal(ModalScreen[bool]):
         if not description:
             self.query_one("#error", Label).update("Description is required.")
             return
-        db.open_service_record(
-            self.app.conn, self.weapon_row["id"], self.app.current_user["id"],
-            opened_at, description, performed_by,
-        )
+        for weapon_row in self.weapon_rows:
+            db.open_service_record(
+                self.app.conn, weapon_row["id"], self.app.current_user["id"],
+                opened_at, description, performed_by,
+            )
         self.dismiss(True)
 
 
@@ -78,11 +178,19 @@ class CloseServiceModal(ModalScreen[bool]):
 class MaintenanceScreen(Screen):
     BINDINGS = [("escape", "go_back", "Back")]
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._weapons_in_room: list = []
+
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
-            yield Static("Weapons in arms room (select to send to maintenance):", classes="stats")
-            yield DataTable(id="weapons_table", cursor_type="row")
+            yield Static(
+                "Weapons in arms room (Shift+Up/Down or Shift+PageUp/PageDown to "
+                "select several, then send to maintenance together):",
+                classes="stats",
+            )
+            yield SelectableDataTable(id="weapons_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Send to Maintenance", id="send", variant="primary")
 
@@ -94,23 +202,33 @@ class MaintenanceScreen(Screen):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#weapons_table", DataTable).add_columns("Stock #", "Serial", "Nomenclature")
+        self.query_one("#weapons_table", SelectableDataTable).add_columns(
+            "Sel", "Stock #", "Serial", "Nomenclature"
+        )
         self.query_one("#service_table", DataTable).add_columns(
             "Stock #", "Serial", "Nomenclature", "Opened At", "Description", "Performed By"
         )
         self._reload()
+        # Shift+Up/Down only reach the table's bindings while it has focus -
+        # without this, a user would have to click/Tab onto it first before
+        # multi-select would work at all.
+        self.query_one("#weapons_table", SelectableDataTable).focus()
 
     def on_screen_resume(self) -> None:
         self._reload()
+        self.query_one("#weapons_table", SelectableDataTable).focus()
 
     def _reload(self) -> None:
-        weapons_table = self.query_one("#weapons_table", DataTable)
-        weapons_table.clear()
-        for weapon in db.list_weapons(self.app.conn, status="in_arms_room"):
-            weapons_table.add_row(
-                weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
+        self._weapons_in_room = db.list_weapons(self.app.conn, status="in_arms_room")
+        table = self.query_one("#weapons_table", SelectableDataTable)
+        table.clear()
+        for weapon in self._weapons_in_room:
+            table.add_row(
+                "", weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
                 key=str(weapon["id"]),
             )
+        table.reset_selection(0)
+        self._render_selection(table)
 
         service_table = self.query_one("#service_table", DataTable)
         service_table.clear()
@@ -120,6 +238,16 @@ class MaintenanceScreen(Screen):
                 rec["opened_at"], rec["description"], rec["performed_by"] or "",
                 key=str(rec["id"]),
             )
+
+    def on_selectable_data_table_selection_changed(
+        self, event: SelectableDataTable.SelectionChanged
+    ) -> None:
+        self._render_selection(event.data_table)
+
+    def _render_selection(self, table: SelectableDataTable) -> None:
+        for row_index in range(table.row_count):
+            marker = "*" if row_index in table.selected_rows else ""
+            table.update_cell_at(Coordinate(row_index, 0), marker, update_width=False)
 
     def _selected_row_id(self, table_id: str) -> int | None:
         table = self.query_one(table_id, DataTable)
@@ -132,10 +260,10 @@ class MaintenanceScreen(Screen):
         if event.button.id == "back":
             self.app.pop_screen()
         elif event.button.id == "send":
-            weapon_id = self._selected_row_id("#weapons_table")
-            if weapon_id is not None:
-                weapon = db.get_weapon(self.app.conn, weapon_id)
-                self.app.push_screen(OpenServiceModal(weapon), self._on_modal_result)
+            table = self.query_one("#weapons_table", SelectableDataTable)
+            weapons = [self._weapons_in_room[i] for i in sorted(table.selected_rows)]
+            if weapons:
+                self.app.push_screen(OpenServiceModal(weapons), self._on_modal_result)
         elif event.button.id == "return":
             record_id = self._selected_row_id("#service_table")
             if record_id is not None:
