@@ -402,6 +402,75 @@ async def _run_maintenance_batch_select():
                 "only the unselected weapon should still be in maintenance"
 
 
+def test_maintenance_batch_select_survives_header_sort():
+    with _redirected_banner_path():
+        asyncio.run(_run_maintenance_batch_select_survives_header_sort())
+
+
+async def _run_maintenance_batch_select_survives_header_sort():
+    """Regression test: MaintenanceScreen used to map selected row positions
+    straight into self._weapons_in_room by index, which silently assumed
+    display order always matched that list's (insertion) order. Clicking a
+    column header to sort breaks that assumption - this confirms the fix
+    (looking the row up by its key instead) sends the actually-selected
+    weapons, not whatever used to be at those positions before the sort."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            # Stock number order (A001, B002, C003) deliberately disagrees
+            # with serial order (ZZZ-3, ZZZ-2, ZZZ-1), so sorting by Serial
+            # actually changes the displayed order instead of leaving it
+            # coincidentally the same.
+            _db.create_weapon(app.conn, "C003", "ZZZ-1", "M4 Carbine")
+            _db.create_weapon(app.conn, "A001", "ZZZ-3", "M4 Carbine")
+            _db.create_weapon(app.conn, "B002", "ZZZ-2", "M4 Carbine")
+
+            await pilot.click("#maintenance")
+            await pilot.pause()
+            table = app.screen.query_one("#weapons_table", DataTable)
+            assert [str(table.get_cell_at((r, 2))) for r in range(3)] == ["ZZZ-3", "ZZZ-2", "ZZZ-1"], \
+                "default order should be by stock number: A001, B002, C003"
+
+            # Sort by Serial ascending instead: ZZZ-1, ZZZ-2, ZZZ-3.
+            serial_column = table.ordered_columns[2]
+            table.post_message(
+                DataTable.HeaderSelected(table, serial_column.key, 2, serial_column.label)
+            )
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 2))) for r in range(3)] == ["ZZZ-1", "ZZZ-2", "ZZZ-3"]
+
+            # Select the first two rows as now displayed (ZZZ-1, ZZZ-2) and
+            # send them to maintenance.
+            table.focus()
+            table.reset_selection(0)
+            await pilot.pause()
+            await pilot.press("shift+down")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "*", ""]
+
+            await pilot.click("#send")
+            await pilot.pause()
+            app.screen.query_one("#description", Input).value = "scheduled service"
+            await pilot.click("#send")
+            await pilot.pause()
+
+            records = _db.list_open_service_records(app.conn)
+            sent_serials = {r["serial_number"] for r in records}
+            assert sent_serials == {"ZZZ-1", "ZZZ-2"}, \
+                f"expected the two rows actually selected post-sort (ZZZ-1, ZZZ-2), got {sent_serials}"
+
+            remaining_weapon = _db.get_weapon_by_serial(app.conn, "ZZZ-3")
+            assert remaining_weapon["status"] == "in_arms_room", \
+                "the unselected weapon should not have been sent to maintenance"
+
+
 def test_quick_sign_out_to_new_personnel():
     with _redirected_banner_path():
         asyncio.run(_run_quick_sign_out_to_new_personnel())
@@ -759,3 +828,70 @@ async def _run_mal_assignment_auto_fills_sign_out():
             open_signout = _db.get_open_signout_for_item(app.conn, weapon1["id"])
             assert open_signout is not None
             assert open_signout["personnel_id"] == personnel["id"]
+
+
+def test_weapons_table_sorts_by_stock_number_then_header_click():
+    with _redirected_banner_path():
+        asyncio.run(_run_weapons_table_sorts_by_stock_number_then_header_click())
+
+
+async def _run_weapons_table_sorts_by_stock_number_then_header_click():
+    """Default load order should be stock_number, falling back to
+    serial_number when stock_number is blank; clicking a column header
+    should then re-sort by that column, toggling ascending/descending on
+    repeated clicks of the same header."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            # Created directly via db, not AddWeaponModal - the modal requires
+            # a stock number, but a migrated database can have weapons with a
+            # blank one (see CLAUDE.md), which is exactly the case being
+            # tested here.
+            _db.create_weapon(app.conn, "R006", "AAA-1", "M4 Carbine")
+            _db.create_weapon(app.conn, "R005", "AAA-3", "M4 Carbine")
+            _db.create_weapon(app.conn, "", "AAA-2", "M4 Carbine")
+
+            await pilot.click("#weapons")
+            await pilot.pause()
+            table = app.screen.query_one("#weapons_table", DataTable)
+
+            # Default order: blank stock number first (sorts lowest), then
+            # ascending by stock number - AAA-2 ('', blank), AAA-3 (R005),
+            # AAA-1 (R006).
+            assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-2", "AAA-3", "AAA-1"], \
+                "default order should be stock_number, falling back to serial_number when blank"
+
+            # Click the "Serial" column header - should re-sort ascending by
+            # serial instead: AAA-1, AAA-2, AAA-3.
+            serial_column = table.ordered_columns[1]
+            table.post_message(
+                DataTable.HeaderSelected(table, serial_column.key, 1, serial_column.label)
+            )
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-1", "AAA-2", "AAA-3"], \
+                "clicking the Serial header should sort by serial number ascending"
+
+            # Clicking the same header again should reverse to descending.
+            table.post_message(
+                DataTable.HeaderSelected(table, serial_column.key, 1, serial_column.label)
+            )
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-3", "AAA-2", "AAA-1"], \
+                "clicking the same header again should reverse the sort order"
+
+            # A reload (e.g. navigating away and back) should drop the
+            # header-click sort and return to the stock_number default.
+            await pilot.click("#back")
+            await pilot.pause()
+            await pilot.click("#weapons")
+            await pilot.pause()
+            table = app.screen.query_one("#weapons_table", DataTable)
+            assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-2", "AAA-3", "AAA-1"], \
+                "reloading the screen should reset to the stock_number default order"

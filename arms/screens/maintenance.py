@@ -10,7 +10,7 @@ from textual.message import Message
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
-from arms import db
+from arms import db, sortable
 
 
 class SelectableDataTable(DataTable):
@@ -235,6 +235,7 @@ class MaintenanceScreen(Screen):
 
     def _reload(self) -> None:
         self._weapons_in_room = db.list_weapons(self.app.conn, status="in_arms_room")
+        self._weapons_in_room_by_id = {w["id"]: w for w in self._weapons_in_room}
         table = self.query_one("#weapons_table", SelectableDataTable)
         table.clear()
         for weapon in self._weapons_in_room:
@@ -242,10 +243,12 @@ class MaintenanceScreen(Screen):
                 "", weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
                 key=str(weapon["id"]),
             )
+        sortable.reset_sort_state(table)
         table.reset_selection(0)
         self._render_selection(table)
 
         self._open_service_records = db.list_open_service_records(self.app.conn)
+        self._open_service_records_by_id = {r["id"]: r for r in self._open_service_records}
         service_table = self.query_one("#service_table", SelectableDataTable)
         service_table.clear()
         for rec in self._open_service_records:
@@ -254,6 +257,7 @@ class MaintenanceScreen(Screen):
                 rec["opened_at"], rec["description"], rec["performed_by"] or "",
                 key=str(rec["id"]),
             )
+        sortable.reset_sort_state(service_table)
         service_table.reset_selection(0)
         self._render_selection(service_table)
 
@@ -262,22 +266,48 @@ class MaintenanceScreen(Screen):
     ) -> None:
         self._render_selection(event.data_table)
 
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        sortable.handle_header_selected(event)
+        # Sorting moves which weapon/record sits at each row position, so any
+        # existing selection (which is position-based - see
+        # SelectableDataTable's docstring) no longer points at the rows it
+        # used to. Collapse back to just row 0 rather than leave a selection
+        # that now silently refers to different rows than what's highlighted.
+        table = event.data_table
+        table.reset_selection(0)
+        self._render_selection(table)
+
     def _render_selection(self, table: SelectableDataTable) -> None:
         for row_index in range(table.row_count):
             marker = "*" if row_index in table.selected_rows else ""
             table.update_cell_at(Coordinate(row_index, 0), marker, update_width=False)
+
+    @staticmethod
+    def _row_id_at(table: SelectableDataTable, row_index: int) -> int:
+        """The id of whatever row is currently displayed at row_index - looked
+        up through the table's own (sort-aware) position mapping rather than
+        assumed to match the cached list's insertion order, which a header-
+        click sort would otherwise silently break."""
+        row_key, _ = table.coordinate_to_cell_key(Coordinate(row_index, 0))
+        return int(row_key.value)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":
             self.app.pop_screen()
         elif event.button.id == "send":
             table = self.query_one("#weapons_table", SelectableDataTable)
-            weapons = [self._weapons_in_room[i] for i in sorted(table.selected_rows)]
+            weapons = [
+                self._weapons_in_room_by_id[self._row_id_at(table, i)]
+                for i in sorted(table.selected_rows)
+            ]
             if weapons:
                 self.app.push_screen(OpenServiceModal(weapons), self._on_modal_result)
         elif event.button.id == "return":
             table = self.query_one("#service_table", SelectableDataTable)
-            records = [self._open_service_records[i] for i in sorted(table.selected_rows)]
+            records = [
+                self._open_service_records_by_id[self._row_id_at(table, i)]
+                for i in sorted(table.selected_rows)
+            ]
             if records:
                 self.app.push_screen(CloseServiceModal(records), self._on_modal_result)
 

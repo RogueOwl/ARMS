@@ -9,7 +9,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
-from arms import db
+from arms import db, sortable
 
 STATUS_LABELS = {
     "in_arms_room": "In Arms Room",
@@ -183,6 +183,10 @@ class WeaponsScreen(Screen):
                 weapon["notes"] or "",
                 key=str(weapon["id"]),
             )
+        sortable.reset_sort_state(table)
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        sortable.handle_header_selected(event)
 
     def _selected_weapon(self):
         table = self.query_one("#weapons_table", DataTable)

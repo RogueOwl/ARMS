@@ -15,7 +15,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Label, Select, Static
 
-from arms import db
+from arms import db, sortable
 from arms.screens.personnel import format_personnel_display
 
 
@@ -100,6 +100,10 @@ class MALScreen(Screen):
                 w["stock_number"], w["serial_number"], w["nomenclature"], assigned_to,
                 key=str(w["id"]),
             )
+        sortable.reset_sort_state(table)
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        sortable.handle_header_selected(event)
 
     def _selected_weapon(self):
         table = self.query_one("#mal_table", DataTable)

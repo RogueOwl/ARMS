@@ -7,7 +7,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
-from arms import auth, db
+from arms import auth, db, sortable
 
 
 class AddArmorerModal(ModalScreen[bool]):
@@ -70,6 +70,10 @@ class ArmorersScreen(Screen):
         table.clear()
         for u in db.list_users(self.app.conn):
             table.add_row(str(u["id"]), u["username"], u["created_at"], key=str(u["id"]))
+        sortable.reset_sort_state(table)
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        sortable.handle_header_selected(event)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":

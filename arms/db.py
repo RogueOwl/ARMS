@@ -215,11 +215,16 @@ def create_weapon(conn, stock_number: str, serial_number: str, nomenclature: str
 
 
 def list_weapons(conn, status: str | None = None):
+    # stock_number, serial_number is the default shown in the UI - blank
+    # stock numbers (e.g. from a migrated row) sort first and fall back to
+    # serial_number since '' compares lowest. The Weapons/Sign Out/
+    # Maintenance screens let the armorer re-sort by any column via a header
+    # click (see arms/sortable.py); this is only the order a fresh load starts in.
     if status:
         return conn.execute(
-            "SELECT * FROM weapons WHERE status = ? ORDER BY nomenclature, serial_number", (status,)
+            "SELECT * FROM weapons WHERE status = ? ORDER BY stock_number, serial_number", (status,)
         ).fetchall()
-    return conn.execute("SELECT * FROM weapons ORDER BY nomenclature, serial_number").fetchall()
+    return conn.execute("SELECT * FROM weapons ORDER BY stock_number, serial_number").fetchall()
 
 
 def get_weapon(conn, weapon_id: int):
@@ -260,7 +265,7 @@ def list_weapons_with_mal(conn):
         """SELECT w.*, p.full_name AS personnel_name, p.rank AS personnel_rank, p.section AS personnel_section
            FROM weapons w
            LEFT JOIN personnel p ON p.id = w.assigned_personnel_id
-           ORDER BY w.nomenclature, w.serial_number"""
+           ORDER BY w.stock_number, w.serial_number"""
     ).fetchall()
 
 
@@ -356,7 +361,7 @@ def list_open_signouts(conn):
            JOIN weapons w ON w.id = s.item_id
            JOIN personnel p ON p.id = s.personnel_id
            WHERE s.signed_in_at IS NULL
-           ORDER BY s.signed_out_at"""
+           ORDER BY w.stock_number, w.serial_number"""
     ).fetchall()
 
 
@@ -424,7 +429,7 @@ def list_open_service_records(conn):
            FROM service_records s
            JOIN weapons w ON w.id = s.item_id
            WHERE s.status = 'open'
-           ORDER BY s.opened_at"""
+           ORDER BY w.stock_number, w.serial_number"""
     ).fetchall()
 
 

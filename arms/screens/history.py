@@ -7,7 +7,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Static
 
-from arms import db
+from arms import db, sortable
 from arms.screens.personnel import format_personnel_display
 
 
@@ -63,6 +63,7 @@ class HistoryScreen(Screen):
                 s["signed_in_at"] or "-", s["signed_in_by_name"] or "-",
                 s["condition_out"] or "", s["condition_in"] or "",
             )
+        sortable.reset_sort_state(signout_table)
 
         service_table = self.query_one("#service_history", DataTable)
         service_table.clear()
@@ -72,6 +73,10 @@ class HistoryScreen(Screen):
                 s["closed_at"] or "-", s["closed_by_name"] or "-",
                 s["resolution"] or "", s["status"],
             )
+        sortable.reset_sort_state(service_table)
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        sortable.handle_header_selected(event)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":

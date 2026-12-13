@@ -7,7 +7,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
-from arms import db
+from arms import db, sortable
 
 
 class AddOpticModal(ModalScreen[bool]):
@@ -120,6 +120,10 @@ class OpticsScreen(Screen):
                 str(o["id"]), o["serial_number"], o["optic_type"], assigned_to,
                 o["notes"] or "", key=str(o["id"]),
             )
+        sortable.reset_sort_state(table)
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        sortable.handle_header_selected(event)
 
     def _selected_optic(self):
         table = self.query_one("#optics_table", DataTable)

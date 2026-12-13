@@ -7,7 +7,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static, Switch
 
-from arms import db
+from arms import db, sortable
 from arms.screens.personnel import format_personnel_display
 
 
@@ -60,6 +60,10 @@ class SignInScreen(Screen):
                 s["stock_number"], s["serial_number"], s["nomenclature"],
                 personnel_display, s["signed_out_at"], key=str(s["id"]),
             )
+        sortable.reset_sort_state(table)
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        sortable.handle_header_selected(event)
 
     def _selected_signout_id(self) -> int | None:
         table = self.query_one("#signouts_table", DataTable)
