@@ -946,6 +946,8 @@ async def _run_weapons_table_sorts_by_stock_number_then_header_click():
             await pilot.pause()
             assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-3", "AAA-2", "AAA-1"], \
                 "clicking the same header again should reverse the sort order"
+            assert table.ordered_columns[1].label.plain == "Serial ▼", \
+                "a header click should show the same sort marker a keyboard sort would"
 
             # A reload (e.g. navigating away and back) should drop the
             # header-click sort and return to the stock_number default.
@@ -956,6 +958,8 @@ async def _run_weapons_table_sorts_by_stock_number_then_header_click():
             table = app.screen.query_one("#weapons_table", DataTable)
             assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-2", "AAA-3", "AAA-1"], \
                 "reloading the screen should reset to the stock_number default order"
+            assert table.ordered_columns[1].label.plain == "Serial", \
+                "reloading should also clear the sort marker left over from before"
 
 
 def test_weapons_table_sorts_via_keyboard_only():
@@ -967,7 +971,11 @@ async def _run_weapons_table_sorts_via_keyboard_only():
     """This is a TUI that may run on a headless box with no mouse at all -
     ']'/'[' (cycle which column is sorted) and 'r' (reverse it) must be able
     to do everything a header click can, driven here purely via pilot.press,
-    no pilot.click anywhere near the table."""
+    no pilot.click anywhere near the table. Also checks the header label
+    itself grows a '▲'/'▼' marker on whichever column is currently sorted -
+    the visual indicator for "which column, which direction" that a
+    keyboard-only user relies on instead of noticing where the mouse
+    clicked."""
     with tempfile.TemporaryDirectory() as tmp:
         db_path = Path(tmp) / "arms_test.db"
         app = ArmsApp(db_path=db_path)
@@ -993,6 +1001,9 @@ async def _run_weapons_table_sorts_via_keyboard_only():
 
             assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-2", "AAA-3", "AAA-1"], \
                 "default order should be stock_number, falling back to serial_number when blank"
+            assert [c.label.plain for c in table.ordered_columns] == \
+                ["Stock #", "Serial", "Nomenclature", "Status", "Optic(s)", "Notes"], \
+                "no column should show a sort marker before anything is sorted"
 
             # ']' moves from column 0 (Stock #) to column 1 (Serial) and
             # sorts ascending by it.
@@ -1000,6 +1011,10 @@ async def _run_weapons_table_sorts_via_keyboard_only():
             await pilot.pause()
             assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-1", "AAA-2", "AAA-3"], \
                 "']' should move to the Serial column and sort ascending by it"
+            assert table.ordered_columns[1].label.plain == "Serial ▲", \
+                "the Serial header should show an ascending marker"
+            assert table.ordered_columns[0].label.plain == "Stock #", \
+                "a column that isn't sorted shouldn't show any marker"
 
             # 'r' reverses the current column (Serial) in place, without
             # moving to a different column.
@@ -1007,9 +1022,15 @@ async def _run_weapons_table_sorts_via_keyboard_only():
             await pilot.pause()
             assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-3", "AAA-2", "AAA-1"], \
                 "'r' should reverse the currently-sorted column"
+            assert table.ordered_columns[1].label.plain == "Serial ▼", \
+                "reversing should flip the Serial header's marker to descending"
 
             # '[' moves back - from Serial, one step back is Stock #ascending.
             await pilot.press("[")
             await pilot.pause()
             assert [str(table.get_cell_at((r, 1))) for r in range(3)] == ["AAA-2", "AAA-3", "AAA-1"], \
                 "'[' should move back to the Stock # column and sort ascending by it"
+            assert table.ordered_columns[0].label.plain == "Stock # ▲", \
+                "the marker should move to Stock # once that's the sorted column"
+            assert table.ordered_columns[1].label.plain == "Serial", \
+                "Serial's marker should be gone once it's no longer the sorted column"

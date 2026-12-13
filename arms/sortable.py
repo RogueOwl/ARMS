@@ -19,12 +19,22 @@ same way regardless of which path triggered the sort - see MaintenanceScreen
 (resets a position-based selection that a resort would otherwise leave
 pointing at the wrong rows) and SignOutScreen (re-syncs its MAL auto-fill to
 whichever weapon ends up under the cursor after the table reorders).
+
+The sorted column's header grows a "▲"/"▼" suffix (via _refresh_header_labels)
+so the sort - both which column and which direction - is visible without
+having to notice a row reordering. add_columns() is overridden to remember
+each column's original label text (in _base_column_labels) purely so the
+arrow can be appended fresh each time rather than accumulating onto a label
+that already has one stuck on it from a previous sort.
 """
 
 from __future__ import annotations
 
+from rich.text import Text
+
 from textual.binding import Binding
 from textual.message import Message
+from textual.render import measure
 from textual.widgets import DataTable
 
 
@@ -39,6 +49,18 @@ class SortableDataTable(DataTable):
         Binding("[", "sort_prev_column", "Sort: previous column", show=False),
         Binding("r", "sort_reverse", "Sort: reverse direction", show=False),
     ]
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._base_column_labels: dict = {}
+
+    def add_columns(self, *labels):
+        keys = super().add_columns(*labels)
+        for key, label in zip(keys, labels):
+            if isinstance(label, tuple):
+                label = label[0]
+            self._base_column_labels[key] = label
+        return keys
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         # Caught here, on the table itself, before this would otherwise just
@@ -57,6 +79,7 @@ class SortableDataTable(DataTable):
         if column_key is None:
             return
         self._sort_reverse = not self._sort_reverse
+        self._refresh_header_labels()
         self.sort(column_key, reverse=self._sort_reverse)
         self.post_message(self.Sorted(self))
 
@@ -73,10 +96,32 @@ class SortableDataTable(DataTable):
             getattr(self, "_sort_column_key", None) == column_key
             and not getattr(self, "_sort_reverse", False)
         )
-        self.sort(column_key, reverse=reverse)
         self._sort_column_key = column_key
         self._sort_reverse = reverse
+        self._refresh_header_labels()
+        self.sort(column_key, reverse=reverse)
         self.post_message(self.Sorted(self))
+
+    def _refresh_header_labels(self) -> None:
+        sort_column_key = getattr(self, "_sort_column_key", None)
+        for key, column in self.columns.items():
+            base = self._base_column_labels.get(key, column.label)
+            base_text = Text.from_markup(base) if isinstance(base, str) else Text(base)
+            if key == sort_column_key:
+                arrow = "▼" if self._sort_reverse else "▲"
+                column.label = Text.assemble(base_text, " ", arrow)
+            else:
+                column.label = base_text
+            label_width = measure(self.app.console, column.label, 1)
+            if label_width > column.content_width:
+                column.content_width = label_width
+        # sort() (called right after this by every caller) already bumps
+        # _update_count and refreshes - but action_sort_reverse needs its
+        # own, since it doesn't change row order and so can't rely on sort()
+        # doing it as a side effect.
+        self._require_update_dimensions = True
+        self._update_count += 1
+        self.refresh()
 
     def reset_sort_state(self) -> None:
         """Call after every table reload (right alongside clear()/add_row())
@@ -86,3 +131,4 @@ class SortableDataTable(DataTable):
         self._sort_column_key = None
         self._sort_reverse = False
         self._sort_cursor_index = 0
+        self._refresh_header_labels()
