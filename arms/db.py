@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS weapons (
     nomenclature TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'in_arms_room',
     notes TEXT,
+    assigned_personnel_id INTEGER REFERENCES personnel(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -110,6 +111,9 @@ def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
             # No sensible value to backfill with, so migrated rows just get ''
             # until the armorer fills it in via Edit.
             conn.execute("ALTER TABLE weapons ADD COLUMN stock_number TEXT NOT NULL DEFAULT ''")
+        if "assigned_personnel_id" not in columns:
+            # Nullable, no backfill needed - migrated rows just start unassigned.
+            conn.execute("ALTER TABLE weapons ADD COLUMN assigned_personnel_id INTEGER REFERENCES personnel(id)")
 
     if "checkouts" in tables and "signouts" not in tables:
         conn.execute("ALTER TABLE checkouts RENAME TO signouts")
@@ -239,6 +243,25 @@ def update_weapon(
         (stock_number, serial_number, nomenclature, notes, weapon_id),
     )
     conn.commit()
+
+
+def assign_personnel(conn, weapon_id: int, personnel_id: int) -> None:
+    conn.execute("UPDATE weapons SET assigned_personnel_id = ? WHERE id = ?", (personnel_id, weapon_id))
+    conn.commit()
+
+
+def unassign_personnel(conn, weapon_id: int) -> None:
+    conn.execute("UPDATE weapons SET assigned_personnel_id = NULL WHERE id = ?", (weapon_id,))
+    conn.commit()
+
+
+def list_weapons_with_mal(conn):
+    return conn.execute(
+        """SELECT w.*, p.full_name AS personnel_name, p.rank AS personnel_rank, p.section AS personnel_section
+           FROM weapons w
+           LEFT JOIN personnel p ON p.id = w.assigned_personnel_id
+           ORDER BY w.nomenclature, w.serial_number"""
+    ).fetchall()
 
 
 def weapon_has_history(conn, weapon_id: int) -> bool:

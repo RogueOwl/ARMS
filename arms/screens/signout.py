@@ -36,12 +36,14 @@ class SignOutScreen(Screen):
         table = self.query_one("#weapons_table", DataTable)
         table.add_columns("Stock #", "Serial", "Nomenclature")
         self.query_one("#signed_out_at", Input).value = db.now_str()
-        self._reload_weapons()
+        # Personnel options must exist before _reload_weapons() tries to
+        # pre-select one of them via _apply_mal_default().
         self._reload_personnel()
+        self._reload_weapons()
 
     def on_screen_resume(self) -> None:
-        self._reload_weapons()
         self._reload_personnel()
+        self._reload_weapons()
 
     def _reload_weapons(self) -> None:
         table = self.query_one("#weapons_table", DataTable)
@@ -51,6 +53,33 @@ class SignOutScreen(Screen):
                 weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
                 key=str(weapon["id"]),
             )
+        # Explicit call, not just reliance on RowHighlighted - that message is
+        # posted asynchronously and isn't guaranteed to arrive right after
+        # clear()/add_row() (see CLAUDE.md's "Known layout gotcha" #3).
+        self._apply_mal_default(self._selected_weapon())
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id != "weapons_table":
+            return
+        weapon = db.get_weapon(self.app.conn, int(event.row_key.value))
+        self._apply_mal_default(weapon)
+
+    def _apply_mal_default(self, weapon) -> None:
+        """Pre-fill the personnel Select with the MAL-assigned person for the
+        selected weapon, or clear it if there isn't one. Setting .value also
+        fires on_select_changed, which locks/clears New Personnel... for us -
+        no separate locking logic needed here. The active check avoids
+        Select.value raising InvalidSelectValueError when the assigned person
+        was later deactivated and so is missing from the Select's own options
+        (db.list_personnel defaults to active_only=True)."""
+        select = self.query_one("#personnel", Select)
+        personnel_id = weapon["assigned_personnel_id"] if weapon else None
+        if personnel_id:
+            person = db.get_personnel(self.app.conn, personnel_id)
+            if person is not None and person["active"]:
+                select.value = personnel_id
+                return
+        select.clear()
 
     def _reload_personnel(self) -> None:
         select = self.query_one("#personnel", Select)

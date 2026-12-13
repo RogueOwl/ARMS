@@ -664,3 +664,98 @@ async def _run_sign_out_locks_new_personnel_when_existing_selected():
             open_signout = _db.get_open_signout_for_item(app.conn, weapon["id"])
             assert open_signout is not None
             assert open_signout["personnel_id"] == 1
+
+
+def test_mal_assignment_auto_fills_sign_out():
+    with _redirected_banner_path():
+        asyncio.run(_run_mal_assignment_auto_fills_sign_out())
+
+
+async def _run_mal_assignment_auto_fills_sign_out():
+    """MAL screen: assigning a person to a weapon there should auto-fill
+    that person in Sign Out's personnel field once that weapon is selected -
+    and leave it blank for a weapon with no MAL assignment."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            await pilot.click("#weapons")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause()
+            app.screen.query_one("#stock_number", Input).value = "M001"
+            app.screen.query_one("#serial", Input).value = "MSN-1, MSN-2"
+            app.screen.query_one("#nomenclature", Input).value = "M4 Carbine"
+            await pilot.click("#add")
+            await pilot.pause()
+            await pilot.click("#back")
+            await pilot.pause()
+
+            await pilot.click("#personnel")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause()
+            app.screen.query_one("#full_name", Input).value = "Rivera"
+            await pilot.click("#add")
+            await pilot.pause()
+            await pilot.click("#back")
+            await pilot.pause()
+
+            weapon1 = _db.get_weapon_by_serial(app.conn, "MSN-1")
+            personnel = _db.list_personnel(app.conn, active_only=False)[0]
+
+            # Assign MSN-1 to Rivera via the MAL screen.
+            await pilot.click("#mal")
+            await pilot.pause()
+            mal_table = app.screen.query_one("#mal_table", DataTable)
+            assert mal_table.row_count == 2, f"expected 2 weapons on the MAL screen, got {mal_table.row_count}"
+            mal_table.move_cursor(row=0)
+            await pilot.pause()
+            await pilot.click("#assign")
+            await pilot.pause()
+            app.screen.query_one("#personnel", Select).value = personnel["id"]
+            await pilot.click("#assign")
+            await pilot.pause()
+            assert str(mal_table.get_cell_at((0, 3))) == "Rivera", \
+                "MAL table should show the newly assigned person"
+            await pilot.click("#back")
+            await pilot.pause()
+
+            assert _db.get_weapon(app.conn, weapon1["id"])["assigned_personnel_id"] == personnel["id"]
+
+            # Sign Out: the MAL-assigned weapon's row should auto-fill the
+            # personnel Select (and lock New Personnel... as a result).
+            await pilot.click("#signout")
+            await pilot.pause()
+            weapons_table = app.screen.query_one("#weapons_table", DataTable)
+            select = app.screen.query_one("#personnel", Select)
+            new_personnel = app.screen.query_one("#new_personnel", Input)
+            assert str(weapons_table.get_cell_at((0, 1))) == "MSN-1", \
+                "expected MSN-1 (the MAL-assigned weapon) first by serial order"
+            assert select.value == personnel["id"], \
+                "Sign Out should auto-fill the MAL-assigned person for the selected weapon"
+            assert new_personnel.disabled, "auto-fill should lock New Personnel... same as a manual pick"
+
+            # Moving to the unassigned weapon should clear the auto-fill.
+            weapons_table.move_cursor(row=1)
+            await pilot.pause()
+            assert str(weapons_table.get_cell_at((1, 1))) == "MSN-2"
+            assert select.is_blank(), "an unassigned weapon should leave the personnel field blank"
+            assert not new_personnel.disabled, "clearing the auto-fill should unlock New Personnel... again"
+
+            # Signing out the MAL-assigned weapon should record that person.
+            weapons_table.move_cursor(row=0)
+            await pilot.pause()
+            app.screen.query_one("#condition_out", Input).value = "serviceable"
+            await pilot.click("#signout")
+            await pilot.pause()
+
+            open_signout = _db.get_open_signout_for_item(app.conn, weapon1["id"])
+            assert open_signout is not None
+            assert open_signout["personnel_id"] == personnel["id"]

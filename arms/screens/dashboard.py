@@ -23,6 +23,7 @@ class DashboardScreen(Screen):
                 yield Button("Sign In", id="signin")
                 yield Button("Maintenance", id="maintenance")
                 yield Button("Optics", id="optics")
+                yield Button("MAL", id="mal")
                 yield Button("Personnel", id="personnel")
                 yield Button("Armorers", id="armorers")
                 yield Button("Branding", id="branding")
@@ -56,6 +57,7 @@ class DashboardScreen(Screen):
 
         from arms.screens.armorers import ArmorersScreen
         from arms.screens.branding import BrandingScreen
+        from arms.screens.mal import MALScreen
         from arms.screens.maintenance import MaintenanceScreen
         from arms.screens.optics import OpticsScreen
         from arms.screens.personnel import PersonnelScreen
@@ -69,6 +71,7 @@ class DashboardScreen(Screen):
             "signin": SignInScreen,
             "maintenance": MaintenanceScreen,
             "optics": OpticsScreen,
+            "mal": MALScreen,
             "personnel": PersonnelScreen,
             "armorers": ArmorersScreen,
             "branding": BrandingScreen,
