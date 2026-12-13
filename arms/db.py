@@ -339,8 +339,11 @@ def list_open_signouts(conn):
 
 def close_signout(
     conn, signout_id: int, signed_in_by: int, signed_in_at: str,
-    condition_in: str, notes: str, send_to_maintenance: bool,
-) -> None:
+    condition_in: str, notes: str,
+) -> int:
+    """Always returns the weapon to in_arms_room and returns its item_id -
+    sending it onward to maintenance is a separate, explicit step (see
+    open_service_record), not something this function decides on its own."""
     row = conn.execute("SELECT item_id FROM signouts WHERE id = ?", (signout_id,)).fetchone()
     conn.execute(
         """UPDATE signouts
@@ -348,8 +351,9 @@ def close_signout(
            WHERE id = ?""",
         (signed_in_at, signed_in_by, condition_in, notes, signout_id),
     )
-    set_weapon_status(conn, row["item_id"], "in_maintenance" if send_to_maintenance else "in_arms_room")
+    set_weapon_status(conn, row["item_id"], "in_arms_room")
     conn.commit()
+    return row["item_id"]
 
 
 def item_history(conn, item_id: int):

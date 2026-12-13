@@ -26,6 +26,10 @@ class SignInScreen(Screen):
                 with Horizontal():
                     yield Label("Send to maintenance:")
                     yield Switch(id="send_to_maintenance")
+                yield Input(
+                    placeholder="Maintenance issue (required if sending to maintenance)",
+                    id="maintenance_description",
+                )
                 yield Label("", id="error", classes="error")
                 with Horizontal(classes="actions"):
                     yield Button("Sign In", id="signin", variant="primary")
@@ -73,20 +77,35 @@ class SignInScreen(Screen):
             error.update("Select a signed-out weapon to sign in.")
             return
 
+        send_to_maintenance = self.query_one("#send_to_maintenance", Switch).value
+        maintenance_description = self.query_one("#maintenance_description", Input).value.strip()
+        if send_to_maintenance and not maintenance_description:
+            error.update("Describe the issue to send this weapon to maintenance.")
+            return
+
         signed_in_at = self.query_one("#signed_in_at", Input).value.strip() or db.now_str()
         condition_in = self.query_one("#condition_in", Input).value.strip()
         notes = self.query_one("#notes", Input).value.strip()
-        send_to_maintenance = self.query_one("#send_to_maintenance", Switch).value
 
-        db.close_signout(
+        item_id = db.close_signout(
             self.app.conn, signout_id, self.app.current_user["id"], signed_in_at,
-            condition_in, notes, send_to_maintenance,
+            condition_in, notes,
         )
+        if send_to_maintenance:
+            # A real service record, not just a status flip - otherwise the
+            # weapon goes "in_maintenance" with nothing in service_records to
+            # show for it, and never appears on the Maintenance screen.
+            db.open_service_record(
+                self.app.conn, item_id, self.app.current_user["id"],
+                signed_in_at, maintenance_description, "",
+            )
+
         self._reload()
         self.query_one("#signed_in_at", Input).value = db.now_str()
         self.query_one("#condition_in", Input).value = ""
         self.query_one("#notes", Input).value = ""
         self.query_one("#send_to_maintenance", Switch).value = False
+        self.query_one("#maintenance_description", Input).value = ""
 
     def action_go_back(self) -> None:
         self.app.pop_screen()

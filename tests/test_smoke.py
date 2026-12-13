@@ -481,3 +481,90 @@ async def _run_quick_sign_out_to_new_personnel():
             open_signout2 = _db.get_open_signout_for_item(app.conn, weapon2["id"])
             assert open_signout2 is not None, "second weapon should be signed out"
             assert open_signout2["personnel_id"] == johnson["id"]
+
+
+def test_sign_in_with_send_to_maintenance_flag():
+    with _redirected_banner_path():
+        asyncio.run(_run_sign_in_with_send_to_maintenance_flag())
+
+
+async def _run_sign_in_with_send_to_maintenance_flag():
+    """Regression test: checking "Send to maintenance" during sign-in must
+    create a real open service record, not just flip the weapon's status -
+    otherwise it vanishes from both the Weapons-in-arms-room list and the
+    Maintenance screen's service-records list, with no way to return it to
+    service through the UI."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            await pilot.click("#weapons")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause()
+            app.screen.query_one("#stock_number", Input).value = "M001"
+            app.screen.query_one("#serial", Input).value = "MSN-1"
+            app.screen.query_one("#nomenclature", Input).value = "M4 Carbine"
+            await pilot.click("#add")
+            await pilot.pause()
+            await pilot.click("#back")
+            await pilot.pause()
+
+            await pilot.click("#signout")
+            await pilot.pause()
+            app.screen.query_one("#condition_out", Input).value = "serviceable"
+            app.screen.query_one("#new_personnel", Input).value = "CPT Smith"
+            await pilot.click("#signout")
+            await pilot.pause()
+
+            # Sign it back in, flagging it for maintenance without a
+            # description first - that should be rejected.
+            await pilot.click("#signin")
+            await pilot.pause()
+            await pilot.click("#send_to_maintenance")
+            await pilot.pause()
+            await pilot.click("#signin")
+            await pilot.pause()
+            error_label = app.screen.query_one("#error", Label)
+            assert "issue" in str(error_label.content).lower(), \
+                "expected a validation error for missing maintenance description"
+            assert _db.list_open_signouts(app.conn) != [], \
+                "sign-in should not have gone through without a description"
+
+            # Now with a description, it should go through. A real sleep
+            # (not pilot.pause()) is needed here - two pilot.click()s on the
+            # exact same "Sign In" button position in a row can otherwise get
+            # coalesced into a double-click and the second never fires (see
+            # CLAUDE.md's "Known layout gotcha").
+            await asyncio.sleep(0.6)
+            app.screen.query_one("#maintenance_description", Input).value = "scope is loose"
+            await pilot.click("#signin")
+            await pilot.pause()
+
+            weapon = _db.get_weapon_by_serial(app.conn, "MSN-1")
+            assert weapon["status"] == "in_maintenance"
+            assert _db.get_open_signout_for_item(app.conn, weapon["id"]) is None, \
+                "weapon should no longer be signed out"
+            assert weapon["id"] not in {w["id"] for w in _db.list_weapons(app.conn, status="in_arms_room")}
+
+            records = _db.list_open_service_records(app.conn)
+            assert len(records) == 1, \
+                f"expected 1 open service record created from the sign-in flag, got {len(records)}"
+            assert records[0]["serial_number"] == "MSN-1"
+            assert records[0]["description"] == "scope is loose"
+
+            # It must actually show up on the Maintenance screen now.
+            await pilot.click("#back")
+            await pilot.pause()
+            await pilot.click("#maintenance")
+            await pilot.pause()
+            service_table = app.screen.query_one("#service_table", DataTable)
+            assert service_table.row_count == 1, \
+                "the flagged weapon should appear in the Maintenance screen's service records"
+            assert str(service_table.get_cell_at((0, 1))) == "M001"

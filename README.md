@@ -136,8 +136,11 @@ point every login at the same database file so history stays consistent.
   and service record is attributed to the logged-in armorer.
 - **Sign Out / Sign In** - signing a weapon out to a person and back in,
   with condition notes at each end. Signing in can optionally route the
-  weapon straight into maintenance. The sign-out/sign-in date is
-  pre-filled with today but editable, for back-dating entries.
+  weapon straight into maintenance - check the box and describe the
+  issue, and a real service record is opened for it, same as sending it
+  to maintenance from the Maintenance screen, so it shows up there
+  correctly. The sign-out/sign-in date is pre-filled with today but
+  editable, for back-dating entries.
 - **Maintenance** - open/close service records against a weapon, with a
   description, who performed the work, and resolution notes. The
   opened/closed dates are likewise pre-filled but editable. Both lists -
