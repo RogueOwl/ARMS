@@ -71,6 +71,11 @@ DataTable {
     max-height: 12;
 }
 
+.field-row {
+    height: auto;
+    margin-bottom: 1;
+}
+
 .actions {
     height: auto;
     margin-top: 1;

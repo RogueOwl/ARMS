@@ -23,7 +23,7 @@ class SignInScreen(Screen):
                 yield Input(placeholder="Signed in on (YYYY-MM-DD)", id="signed_in_at")
                 yield Input(placeholder="Condition at sign-in", id="condition_in")
                 yield Input(placeholder="Notes (optional)", id="notes")
-                with Horizontal():
+                with Horizontal(classes="field-row"):
                     yield Label("Send to maintenance:")
                     yield Switch(id="send_to_maintenance")
                 yield Input(
