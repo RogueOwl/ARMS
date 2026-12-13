@@ -40,6 +40,10 @@ class SignInScreen(Screen):
         table = self.query_one("#signouts_table", DataTable)
         table.add_columns("Stock #", "Serial", "Nomenclature", "Personnel", "Signed Out At")
         self.query_one("#signed_in_at", Input).value = db.now_str()
+        # Hidden (not just disabled) until "Send to maintenance" is checked -
+        # it's only ever relevant then, and the form is tall enough already
+        # without carrying its height in the common case where it isn't used.
+        self.query_one("#maintenance_description", Input).display = False
         self._reload()
 
     def on_screen_resume(self) -> None:
@@ -69,6 +73,14 @@ class SignInScreen(Screen):
             self.app.pop_screen()
         elif event.button.id == "signin":
             self._do_signin()
+
+    def on_switch_changed(self, event: Switch.Changed) -> None:
+        if event.switch.id != "send_to_maintenance":
+            return
+        description = self.query_one("#maintenance_description", Input)
+        description.display = event.value
+        if not event.value:
+            description.value = ""
 
     def _do_signin(self) -> None:
         signout_id = self._selected_signout_id()
@@ -105,7 +117,9 @@ class SignInScreen(Screen):
         self.query_one("#condition_in", Input).value = ""
         self.query_one("#notes", Input).value = ""
         self.query_one("#send_to_maintenance", Switch).value = False
-        self.query_one("#maintenance_description", Input).value = ""
+        maintenance_description = self.query_one("#maintenance_description", Input)
+        maintenance_description.value = ""
+        maintenance_description.display = False
 
     def action_go_back(self) -> None:
         self.app.pop_screen()

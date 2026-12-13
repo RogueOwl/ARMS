@@ -527,8 +527,13 @@ async def _run_sign_in_with_send_to_maintenance_flag():
             # description first - that should be rejected.
             await pilot.click("#signin")
             await pilot.pause()
+            maintenance_description = app.screen.query_one("#maintenance_description", Input)
+            assert maintenance_description.display is False, \
+                "the maintenance description field should start hidden (switch is off)"
             await pilot.click("#send_to_maintenance")
             await pilot.pause()
+            assert maintenance_description.display is True, \
+                "checking Send to maintenance should reveal the description field"
             await pilot.click("#signin")
             await pilot.pause()
             error_label = app.screen.query_one("#error", Label)
@@ -558,6 +563,8 @@ async def _run_sign_in_with_send_to_maintenance_flag():
                 f"expected 1 open service record created from the sign-in flag, got {len(records)}"
             assert records[0]["serial_number"] == "MSN-1"
             assert records[0]["description"] == "scope is loose"
+            assert maintenance_description.display is False, \
+                "the description field should hide itself again after a successful sign-in"
 
             # It must actually show up on the Maintenance screen now.
             await pilot.click("#back")
