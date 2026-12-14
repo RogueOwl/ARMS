@@ -164,6 +164,14 @@ async def _run_smoke():
             await pilot.pause()
             open_signout = _db.get_open_signout_for_item(app.conn, 1)
             assert open_signout["signed_out_at"] == "2026-01-01", "back-dated sign-out did not persist"
+            # Sign-out stays on its own screen for the next weapon, with the
+            # signed-out weapon gone from the list.
+            assert app.screen.__class__.__name__ == "SignOutScreen"
+            assert all(str(weapons_table.get_cell_at((r, 0))) != "R005" for r in range(weapons_table.row_count))
+            assert app.screen.query_one("#signed_out_at", Input).value == "2026-01-01", \
+                "the date should carry over to the next sign-out"
+            await pilot.click("#back")
+            await pilot.pause()
 
             # Sign-in flow: signed_in_at should be pre-filled, and back-datable
             await pilot.click("#signin")
@@ -593,8 +601,10 @@ async def _run_quick_sign_out_to_new_personnel():
             assert len(people) == 1, f"expected 1 new personnel, got {len(people)}"
             assert people[0]["full_name"] == "Smith"
             assert people[0]["rank"] == "CPT"
-            assert app.screen_stack[-1].__class__.__name__ == "DashboardScreen", \
-                "typing a new name and clicking Sign Out should complete the sign-out"
+            assert app.screen_stack[-1].__class__.__name__ == "SignOutScreen", \
+                "sign-out should stay on its screen for the next weapon"
+            assert app.screen.query_one("#new_personnel", Input).value == "", \
+                "New Personnel... should be cleared after a sign-out"
 
             weapon1 = _db.get_weapon_by_serial(app.conn, "QSN-1")
             open_signout = _db.get_open_signout_for_item(app.conn, weapon1["id"])
@@ -603,10 +613,9 @@ async def _run_quick_sign_out_to_new_personnel():
             assert open_signout["condition_out"] == "serviceable"
 
             # Pressing Enter in "New Personnel..." should submit immediately
-            # too, without a separate click on Sign Out.
-            await pilot.click("#signout")
-            await pilot.pause()
-            app.screen.query_one("#condition_out", Input).value = "serviceable"
+            # too, without a separate click on Sign Out. Condition carried
+            # over from the previous sign-out on this same screen.
+            assert app.screen.query_one("#condition_out", Input).value == "serviceable"
             new_personnel_input = app.screen.query_one("#new_personnel", Input)
             new_personnel_input.value = "1LT Johnson"
             new_personnel_input.focus()
@@ -618,7 +627,7 @@ async def _run_quick_sign_out_to_new_personnel():
             assert len(people) == 2, f"expected 2 personnel total, got {len(people)}"
             johnson = next(p for p in people if p["full_name"] == "Johnson")
             assert johnson["rank"] == "1LT"
-            assert app.screen_stack[-1].__class__.__name__ == "DashboardScreen", \
+            assert app.screen_stack[-1].__class__.__name__ == "SignOutScreen", \
                 "pressing Enter in New Personnel... should complete the sign-out"
 
             weapon2 = _db.get_weapon_by_serial(app.conn, "QSN-2")
@@ -665,6 +674,8 @@ async def _run_sign_in_with_send_to_maintenance_flag():
             app.screen.query_one("#condition_out", Input).value = "serviceable"
             app.screen.query_one("#new_personnel", Input).value = "CPT Smith"
             await pilot.click("#signout")
+            await pilot.pause()
+            await pilot.click("#back")
             await pilot.pause()
 
             # Sign it back in, flagging it for maintenance without a
@@ -1329,6 +1340,8 @@ async def _run_filter_boxes_filter_tables_as_you_type():
             signout = _db.get_open_signout_for_item(app.conn, weapon["id"])
             assert signout is not None and signout["personnel_id"] == rivera["id"], \
                 "the filtered-to weapon should be the one signed out"
+            await pilot.click("#back")
+            await pilot.pause()
 
             # Sign In: filter by the personnel name on the sign-out.
             await pilot.click("#signin")

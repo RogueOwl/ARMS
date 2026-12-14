@@ -182,7 +182,21 @@ class SignOutScreen(Screen):
             self.app.conn, weapon["id"], personnel_id, self.app.current_user["id"], signed_out_at,
             expected_return, condition_out, notes,
         )
-        self.app.pop_screen()
+        # Stay on this screen so several weapons can be signed out in a row.
+        # Date, expected return and condition are left as typed (usually the
+        # same across a batch); the per-person/per-weapon fields are cleared.
+        person = db.get_personnel(self.app.conn, personnel_id)
+        who = format_personnel_display(person["full_name"], person["rank"] or "", person["section"] or "")
+        stock = weapon["stock_number"] or weapon["serial_number"]
+        self.app.notify(f"Signed out {stock} ({weapon['serial_number']}) to {who}.")
+        error.update("")
+        self.query_one("#new_personnel", Input).value = ""
+        self.query_one("#notes", Input).value = ""
+        # Personnel first: a New Personnel... entry must be in the Select's
+        # options before _reload_weapons() re-applies the MAL default.
+        self._reload_personnel()
+        self._reload_weapons()
+        self.query_one("#weapons_table", DataTable).focus()
 
     def action_go_back(self) -> None:
         self.app.pop_screen()
