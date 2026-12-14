@@ -244,6 +244,43 @@ def update_personnel(conn, personnel_id: int, full_name: str, rank: str, section
     conn.commit()
 
 
+def personnel_usage(conn, personnel_id: int) -> tuple[int, int]:
+    """(sign-out rows, MAL-assigned weapons) referencing this person."""
+    signouts = conn.execute(
+        "SELECT COUNT(*) FROM signouts WHERE personnel_id = ?", (personnel_id,)
+    ).fetchone()[0]
+    mal = conn.execute(
+        "SELECT COUNT(*) FROM weapons WHERE assigned_personnel_id = ?", (personnel_id,)
+    ).fetchone()[0]
+    return signouts, mal
+
+
+def merge_personnel(conn, from_id: int, into_id: int) -> None:
+    """Fold duplicate personnel record from_id into into_id: repoint every
+    sign-out and MAL assignment, fill any blank rank/section on into_id from
+    from_id, then delete from_id. One transaction - all or nothing. These
+    are the only two references to personnel; if another table ever gains a
+    personnel_id column, repoint it here too."""
+    if from_id == into_id:
+        raise ValueError("Cannot merge a person into themselves.")
+    with conn:
+        conn.execute("UPDATE signouts SET personnel_id = ? WHERE personnel_id = ?", (into_id, from_id))
+        conn.execute(
+            "UPDATE weapons SET assigned_personnel_id = ? WHERE assigned_personnel_id = ?",
+            (into_id, from_id),
+        )
+        conn.execute(
+            """UPDATE personnel SET
+                   rank = CASE WHEN COALESCE(rank, '') = '' THEN
+                       (SELECT COALESCE(rank, '') FROM personnel WHERE id = :src) ELSE rank END,
+                   section = CASE WHEN COALESCE(section, '') = '' THEN
+                       (SELECT COALESCE(section, '') FROM personnel WHERE id = :src) ELSE section END
+               WHERE id = :dst""",
+            {"src": from_id, "dst": into_id},
+        )
+        conn.execute("DELETE FROM personnel WHERE id = ?", (from_id,))
+
+
 # -- weapons --------------------------------------------------------------------
 
 def create_weapon(conn, stock_number: str, serial_number: str, nomenclature: str, notes: str = "") -> int:

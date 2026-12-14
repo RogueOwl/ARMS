@@ -1,4 +1,4 @@
-"""Personnel roster screen: list, quick-add, edit, (de)activate."""
+"""Personnel roster screen: list, quick-add, edit, (de)activate, merge."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import re
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
 from arms import db
 from arms.sortable import FilterInput, SortableDataTable
@@ -105,6 +105,53 @@ class EditPersonnelModal(ModalScreen[bool]):
         self.dismiss(True)
 
 
+class MergePersonnelModal(ModalScreen[bool]):
+    """Merge the selected (duplicate) person into another one: their history
+    and MAL assignments move over, then the duplicate is deleted."""
+
+    def __init__(self, personnel_row) -> None:
+        super().__init__()
+        self.personnel_row = personnel_row
+
+    def _label(self, p) -> str:
+        # ID included - the whole point is telling apart identical names.
+        label = f"#{p['id']} " + format_personnel_display(p["full_name"], p["rank"] or "", p["section"] or "")
+        return label if p["active"] else label + " [inactive]"
+
+    def compose(self) -> ComposeResult:
+        conn = self.app.conn
+        signouts, mal = db.personnel_usage(conn, self.personnel_row["id"])
+        others = [
+            (self._label(p), p["id"])
+            for p in db.list_personnel(conn, active_only=False)
+            if p["id"] != self.personnel_row["id"]
+        ]
+        with Vertical(classes="form-box"):
+            yield Static(
+                f"Merge {self._label(self.personnel_row)} into another person.\n"
+                f"Their {signouts} sign-out record(s) and {mal} MAL assignment(s) "
+                "move to the person you pick, any blank rank/section there is "
+                "filled in from this record, and this record is deleted.",
+                classes="stats", markup=False,
+            )
+            yield Select(others, id="merge_target", prompt="Merge into...")
+            yield Label("", id="error", classes="error")
+            with Horizontal(classes="actions"):
+                yield Button("Merge", variant="error", id="merge")
+                yield Button("Cancel", id="cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(False)
+            return
+        select = self.query_one("#merge_target", Select)
+        if select.is_blank():
+            self.query_one("#error", Label).update("Pick who to merge into.")
+            return
+        db.merge_personnel(self.app.conn, self.personnel_row["id"], select.value)
+        self.dismiss(True)
+
+
 class PersonnelScreen(Screen):
     BINDINGS = [("escape", "go_back", "Back")]
 
@@ -117,6 +164,9 @@ class PersonnelScreen(Screen):
                 yield Button("Add Personnel", id="add", variant="primary")
                 yield Button("Edit Selected", id="edit")
                 yield Button("Toggle Active", id="toggle")
+            # Second row: five buttons in one run off an 80-column terminal.
+            with Horizontal(classes="actions"):
+                yield Button("Merge Into...", id="merge", variant="warning")
                 yield Button("Back", id="back")
         yield Footer()
 
@@ -161,6 +211,10 @@ class PersonnelScreen(Screen):
             if person is not None:
                 db.set_personnel_active(self.app.conn, person["id"], not person["active"])
                 self._reload()
+        elif event.button.id == "merge":
+            person = self._selected_personnel()
+            if person is not None:
+                self.app.push_screen(MergePersonnelModal(person), self._on_modal_result)
 
     def _on_modal_result(self, result: bool) -> None:
         if result:

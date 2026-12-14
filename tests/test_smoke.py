@@ -1587,3 +1587,69 @@ async def _run_sign_out_suggests_existing_personnel():
                 "exact match should reuse the existing record"
             weapon = _db.get_weapon_by_serial(app.conn, "SG-2")
             assert _db.get_open_signout_for_item(app.conn, weapon["id"])["personnel_id"] == smith
+
+
+def test_merge_personnel():
+    with _redirected_banner_path():
+        asyncio.run(_run_merge_personnel())
+
+
+async def _run_merge_personnel():
+    """Personnel's "Merge Into..." moves the selected duplicate's sign-outs
+    and MAL assignment to the chosen person, fills their blank section from
+    the duplicate, and deletes the duplicate."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            conn = app.conn
+            keep = _db.create_personnel(conn, "Laboy", "SGT", "")
+            dup = _db.create_personnel(conn, "Laboy", "SGT", "ADAMS")
+            other = _db.create_personnel(conn, "Jones", "PFC", "")
+            w1 = _db.create_weapon(conn, "R001", "MG-1", "M4 Carbine")
+            w2 = _db.create_weapon(conn, "R002", "MG-2", "M4 Carbine")
+            user_id = app.current_user["id"]
+            _db.open_signout(conn, w1, dup, user_id, "2026-12-01", None, "", "")
+            _db.close_signout(conn, _db.get_open_signout_for_item(conn, w1)["id"], user_id, "2026-12-02", "", "")
+            _db.open_signout(conn, w2, keep, user_id, "2026-12-03", None, "", "")
+            _db.assign_personnel(conn, w1, dup)
+
+            await pilot.click("#personnel")
+            await pilot.pause()
+            table = app.screen.query_one("#personnel_table", DataTable)
+            table.focus()
+            dup_row = next(
+                i for i in range(table.row_count)
+                if table.coordinate_to_cell_key((i, 0))[0].value == str(dup)
+            )
+            table.move_cursor(row=dup_row)
+            await pilot.pause()
+            await pilot.click("#merge")
+            await pilot.pause()
+
+            # Merging without a target is refused.
+            await pilot.click("#merge")
+            await pilot.pause()
+            assert _db.get_personnel(conn, dup) is not None
+
+            select = app.screen.query_one("#merge_target", Select)
+            assert {v for _, v in select._options if v is not Select.BLANK} >= {keep, other}
+            assert dup not in [v for _, v in select._options], "can't merge into yourself"
+            select.value = keep
+            await pilot.pause()
+            await pilot.click("#merge")
+            await pilot.pause()
+
+            assert app.screen.__class__.__name__ == "PersonnelScreen"
+            assert _db.get_personnel(conn, dup) is None, "duplicate should be deleted"
+            kept = _db.get_personnel(conn, keep)
+            assert kept["section"] == "ADAMS", "blank section filled in from the duplicate"
+            assert _db.personnel_usage(conn, keep) == (2, 1)
+            assert _db.get_weapon(conn, w1)["assigned_personnel_id"] == keep
+            assert table.row_count == 2
