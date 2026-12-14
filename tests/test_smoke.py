@@ -19,6 +19,7 @@ from textual.widgets import DataTable, Input, Label, Select, Static, TextArea
 from arms import branding as _branding
 from arms import db as _db
 from arms.app import ArmsApp
+from arms.screens.optics import AssignOpticModal
 
 
 @contextlib.contextmanager
@@ -121,6 +122,19 @@ async def _run_smoke():
             await pilot.pause()
             optic_row = _db.get_optic_by_serial(app.conn, "ACOG-001")
             assert optic_row["assigned_item_id"] == 1, "optic assignment did not persist"
+
+            # One optic per weapon: ACOG-002's assign dropdown must not offer
+            # weapon 1, which now holds ACOG-001.
+            otable.move_cursor(row=1)
+            await pilot.pause()
+            await asyncio.sleep(0.6)  # avoid double-click coalescing on #assign
+            await pilot.click("#assign")
+            await pilot.pause()
+            assert isinstance(app.screen, AssignOpticModal)
+            offered = [value for _, value in app.screen.query_one("#item", Select)._options]
+            assert 1 not in offered, f"weapon with an optic still offered: {offered}"
+            await pilot.click("#cancel")
+            await pilot.pause()
             await pilot.click("#back")
             await pilot.pause()
 

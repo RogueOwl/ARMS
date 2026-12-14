@@ -108,9 +108,17 @@ class AssignOpticModal(ModalScreen[bool]):
 
     def on_mount(self) -> None:
         select = self.query_one("#item", Select)
+        # One optic per weapon: hide weapons that already have a different
+        # optic assigned. This optic's own current weapon stays listed.
+        taken = {
+            optic["assigned_item_id"]
+            for optic in db.list_optics(self.app.conn)
+            if optic["assigned_item_id"] is not None and optic["id"] != self.optic_row["id"]
+        }
         options = [
             (f"{weapon['serial_number']} - {weapon['nomenclature']}", weapon["id"])
             for weapon in db.list_weapons(self.app.conn)
+            if weapon["id"] not in taken
         ]
         select.set_options(options)
 
