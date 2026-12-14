@@ -371,6 +371,21 @@ def unassign_optic(conn, optic_id: int) -> None:
     conn.commit()
 
 
+def update_optic(conn, optic_id: int, serial_number: str, optic_type: str, notes: str) -> None:
+    conn.execute(
+        "UPDATE optics SET serial_number = ?, optic_type = ?, notes = ? WHERE id = ?",
+        (serial_number, optic_type, notes, optic_id),
+    )
+    conn.commit()
+
+
+def delete_optic(conn, optic_id: int) -> None:
+    # Optics have no history tables referencing them (signouts/service_records
+    # point at weapons only), so unlike delete_weapon there's nothing to check.
+    conn.execute("DELETE FROM optics WHERE id = ?", (optic_id,))
+    conn.commit()
+
+
 # -- signouts ------------------------------------------------------------------
 
 def open_signout(

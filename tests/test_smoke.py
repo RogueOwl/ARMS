@@ -1162,3 +1162,54 @@ def test_migration_promotes_oldest_user_to_admin():
         conn = _db.connect(db_path)
         assert [u["is_admin"] for u in _db.list_users(conn)] == [1, 0]
         conn.close()
+
+
+def test_optic_edit_and_delete():
+    with _redirected_banner_path():
+        asyncio.run(_run_optic_edit_and_delete())
+
+
+async def _run_optic_edit_and_delete():
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await _press(app, pilot, "create")
+            weapon_id = _db.create_weapon(app.conn, "R001", "SN-001", "M4 Carbine", "")
+            _db.create_optic(app.conn, "ACOG-001", "ACOG", "")
+            _db.create_optic(app.conn, "M68-001", "M68", "")
+            _db.assign_optic(app.conn, _db.get_optic_by_serial(app.conn, "ACOG-001")["id"], weapon_id)
+
+            await _press(app, pilot, "optics")
+            table = app.screen.query_one("#optics_table", DataTable)
+            assert table.row_count == 2
+            # Default order is type, serial -> ACOG-001 first.
+
+            # Edit: renaming to an existing serial is rejected.
+            await _press(app, pilot, "edit")
+            app.screen.query_one("#serial", Input).value = "M68-001"
+            await _press(app, pilot, "save")
+            assert "already used" in str(app.screen.query_one("#error", Label).render())
+            app.screen.query_one("#serial", Input).value = "ACOG-009"
+            app.screen.query_one("#optic_type", Input).value = "ACOG TA31"
+            app.screen.query_one("#notes", Input).value = "re-zeroed"
+            await _press(app, pilot, "save")
+            edited = _db.get_optic_by_serial(app.conn, "ACOG-009")
+            assert edited is not None and edited["optic_type"] == "ACOG TA31"
+            assert edited["notes"] == "re-zeroed"
+            assert edited["assigned_item_id"] == weapon_id, "edit should keep the assignment"
+            assert _db.get_optic_by_serial(app.conn, "ACOG-001") is None
+
+            # Delete: cancel keeps it, confirm removes it.
+            await _press(app, pilot, "delete")
+            await _press(app, pilot, "cancel")
+            assert table.row_count == 2
+            await _press(app, pilot, "delete")
+            await _press(app, pilot, "confirm")
+            assert table.row_count == 1
+            assert _db.get_optic_by_serial(app.conn, "ACOG-009") is None
+            assert _db.get_optics_for_item(app.conn, weapon_id) == []
+            assert _db.get_optic_by_serial(app.conn, "M68-001") is not None

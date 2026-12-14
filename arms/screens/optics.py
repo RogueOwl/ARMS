@@ -1,4 +1,4 @@
-"""Optics screen: list optics by type/serial, assign/unassign to a weapon."""
+"""Optics screen: list optics by type/serial, add, edit, delete, assign/unassign to a weapon."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
 from arms import db
+from arms.screens.weapons import ConfirmDeleteModal
 from arms.sortable import SortableDataTable
 
 
@@ -50,6 +51,44 @@ class AddOpticModal(ModalScreen[bool]):
 
         for serial in serials:
             db.create_optic(self.app.conn, serial, optic_type, notes)
+        self.dismiss(True)
+
+
+class EditOpticModal(ModalScreen[bool]):
+    def __init__(self, optic_row) -> None:
+        super().__init__()
+        self.optic_row = optic_row
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="form-box"):
+            yield Static(f"Edit Optic - {self.optic_row['serial_number']}", classes="stats")
+            yield Input(value=self.optic_row["serial_number"], placeholder="Serial number", id="serial")
+            yield Input(value=self.optic_row["optic_type"], placeholder="Type", id="optic_type")
+            yield Input(value=self.optic_row["notes"] or "", placeholder="Notes", id="notes")
+            yield Label("", id="error", classes="error")
+            with Horizontal(classes="actions"):
+                yield Button("Save", variant="primary", id="save")
+                yield Button("Cancel", id="cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(False)
+            return
+        serial = self.query_one("#serial", Input).value.strip()
+        optic_type = self.query_one("#optic_type", Input).value.strip()
+        notes = self.query_one("#notes", Input).value.strip()
+        error = self.query_one("#error", Label)
+
+        if not serial or not optic_type:
+            error.update("Serial number and type are required.")
+            return
+        if serial != self.optic_row["serial_number"]:
+            existing = db.get_optic_by_serial(self.app.conn, serial)
+            if existing is not None and existing["id"] != self.optic_row["id"]:
+                error.update(f"Serial '{serial}' is already used by another optic.")
+                return
+
+        db.update_optic(self.app.conn, self.optic_row["id"], serial, optic_type, notes)
         self.dismiss(True)
 
 
@@ -97,6 +136,10 @@ class OpticsScreen(Screen):
             yield SortableDataTable(id="optics_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Add Optic", id="add", variant="primary")
+                yield Button("Edit Selected", id="edit")
+                yield Button("Delete Selected", id="delete", variant="error")
+            # Two rows: six buttons don't fit across an 80-column terminal.
+            with Horizontal(classes="actions"):
                 yield Button("Assign to Weapon", id="assign")
                 yield Button("Unassign", id="unassign")
                 yield Button("Back", id="back")
@@ -135,6 +178,18 @@ class OpticsScreen(Screen):
             self.app.pop_screen()
         elif event.button.id == "add":
             self.app.push_screen(AddOpticModal(), self._on_modal_result)
+        elif event.button.id == "edit":
+            optic = self._selected_optic()
+            if optic is not None:
+                self.app.push_screen(EditOpticModal(optic), self._on_modal_result)
+        elif event.button.id == "delete":
+            optic = self._selected_optic()
+            if optic is None:
+                return
+            self.app.push_screen(
+                ConfirmDeleteModal(f"Delete optic {optic['serial_number']}? This cannot be undone."),
+                lambda confirmed: self._on_delete_confirmed(confirmed, optic["id"]),
+            )
         elif event.button.id == "assign":
             optic = self._selected_optic()
             if optic is not None:
@@ -144,6 +199,11 @@ class OpticsScreen(Screen):
             if optic is not None:
                 db.unassign_optic(self.app.conn, optic["id"])
                 self._reload()
+
+    def _on_delete_confirmed(self, confirmed: bool, optic_id: int) -> None:
+        if confirmed:
+            db.delete_optic(self.app.conn, optic_id)
+            self._reload()
 
     def _on_modal_result(self, result: bool) -> None:
         if result:
