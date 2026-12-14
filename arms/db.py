@@ -310,19 +310,22 @@ def list_weapons_with_mal(conn):
     ).fetchall()
 
 
-def list_weapons_with_last_service(conn, status: str | None = None):
-    """Like list_weapons(), plus last_service_at: the opened_at of the
-    weapon's most recent service record (NULL if it has never been sent to
-    maintenance). MAX() over the text column is chronological because
-    opened_at is ISO-formatted, including legacy rows that carry a time."""
+def list_weapons_with_last_activity(conn, status: str | None = None):
+    """Like list_weapons(), plus two dates (NULL if it never happened):
+    last_service_at, the opened_at of the weapon's most recent service
+    record, and last_signout_at, the signed_out_at of its most recent
+    sign-out. MAX() over the text columns is chronological because both are
+    ISO-formatted, including legacy rows that still carry a time."""
     where = "WHERE w.status = ?" if status else ""
     params = (status,) if status else ()
     return conn.execute(
-        f"""SELECT w.*, MAX(s.opened_at) AS last_service_at
+        f"""SELECT w.*,
+                   (SELECT MAX(s.opened_at) FROM service_records s
+                    WHERE s.item_id = w.id) AS last_service_at,
+                   (SELECT MAX(o.signed_out_at) FROM signouts o
+                    WHERE o.item_id = w.id) AS last_signout_at
             FROM weapons w
-            LEFT JOIN service_records s ON s.item_id = w.id
             {where}
-            GROUP BY w.id
             ORDER BY w.stock_number, w.serial_number""",
         params,
     ).fetchall()

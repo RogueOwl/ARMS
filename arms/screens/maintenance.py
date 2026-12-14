@@ -147,7 +147,7 @@ class MaintenanceScreen(Screen):
         self.query_one("#weapons_table", SelectableDataTable).focus()
 
     def _reload(self) -> None:
-        self._weapons_in_room = db.list_weapons_with_last_service(
+        self._weapons_in_room = db.list_weapons_with_last_activity(
             self.app.conn, status="in_arms_room"
         )
         self._weapons_in_room_by_id = {w["id"]: w for w in self._weapons_in_room}

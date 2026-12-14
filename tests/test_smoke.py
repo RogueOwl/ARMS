@@ -154,6 +154,8 @@ async def _run_smoke():
             assert weapons_table.row_count == 2, f"expected 2 available weapons, got {weapons_table.row_count}"
             assert str(weapons_table.get_cell_at((0, 0))) == "R005", \
                 "sign-out weapon list should show stock number, not the internal id"
+            assert str(weapons_table.get_cell_at((0, 3))) == "", \
+                "a weapon never signed out should show a blank Last Signed Out"
             signed_out_at_input = app.screen.query_one("#signed_out_at", Input)
             assert signed_out_at_input.value, "signed_out_at should be pre-filled with the current date"
             signed_out_at_input.value = "2026-01-01"
@@ -190,6 +192,17 @@ async def _run_smoke():
             await pilot.pause()
             so_table = app.screen.query_one("#signouts_table", DataTable)
             assert so_table.row_count == 0, f"expected 0 open signouts after sign-in, got {so_table.row_count}"
+            await pilot.click("#back")
+            await pilot.pause()
+
+            # Back on Sign Out, the returned weapon shows its (back-dated)
+            # last sign-out date.
+            await pilot.click("#signout")
+            await pilot.pause()
+            weapons_table = app.screen.query_one("#weapons_table", DataTable)
+            r005 = [r for r in range(weapons_table.row_count) if str(weapons_table.get_cell_at((r, 0))) == "R005"]
+            assert r005 and str(weapons_table.get_cell_at((r005[0], 3))) == "2026-01-01", \
+                "Last Signed Out should show the most recent sign-out date"
             await pilot.click("#back")
             await pilot.pause()
 

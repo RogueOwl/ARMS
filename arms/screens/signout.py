@@ -36,7 +36,7 @@ class SignOutScreen(Screen):
 
     def on_mount(self) -> None:
         table = self.query_one("#weapons_table", DataTable)
-        table.add_columns("Stock #", "Serial", "Nomenclature")
+        table.add_columns("Stock #", "Serial", "Nomenclature", "Last Signed Out")
         self.query_one("#signed_out_at", Input).value = db.now_str()
         # Personnel options must exist before _reload_weapons() tries to
         # pre-select one of them via _apply_mal_default().
@@ -51,11 +51,15 @@ class SignOutScreen(Screen):
         table = self.query_one("#weapons_table", SortableDataTable)
         table.load_rows(
             (
-                (weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"]),
+                (
+                    weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
+                    # Date only - legacy rows may still carry a time component.
+                    (weapon["last_signout_at"] or "")[:10],
+                ),
                 str(weapon["id"]),
                 " ".join((weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"])),
             )
-            for weapon in db.list_weapons(self.app.conn, status="in_arms_room")
+            for weapon in db.list_weapons_with_last_activity(self.app.conn, status="in_arms_room")
         )
         # Explicit call, not just reliance on RowHighlighted - that message is
         # posted asynchronously and isn't guaranteed to arrive right after
