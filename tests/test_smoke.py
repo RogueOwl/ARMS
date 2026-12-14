@@ -381,6 +381,9 @@ async def _run_maintenance_batch_select():
             assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["", "", "*"], \
                 "plain movement should collapse the selection to just the new cursor row"
 
+            assert [str(table.get_cell_at((r, 4))) for r in range(3)] == ["", "", ""], \
+                "weapons never sent to maintenance should show a blank Last Maintenance"
+
             # Re-select all three and send them to maintenance together.
             table.reset_selection(0)
             await pilot.pause()
@@ -422,6 +425,12 @@ async def _run_maintenance_batch_select():
             assert len(remaining) == 1, f"expected 1 service record left open, got {len(remaining)}"
             assert remaining[0]["serial_number"] == "BSN-3", \
                 "only the unselected weapon should still be in maintenance"
+
+            # The two returned weapons are back in the arms-room list, now
+            # showing when they last went to maintenance.
+            assert weapons_table.row_count == 2
+            assert [str(weapons_table.get_cell_at((r, 4))) for r in range(2)] == [_db.now_str()] * 2, \
+                "returned weapons should show their last maintenance date"
 
 
 def test_maintenance_batch_select_survives_header_sort():

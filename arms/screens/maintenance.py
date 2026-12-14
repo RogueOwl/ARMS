@@ -131,7 +131,7 @@ class MaintenanceScreen(Screen):
 
     def on_mount(self) -> None:
         self.query_one("#weapons_table", SelectableDataTable).add_columns(
-            "Sel", "Stock #", "Serial", "Nomenclature"
+            "Sel", "Stock #", "Serial", "Nomenclature", "Last Maintenance"
         )
         self.query_one("#service_table", SelectableDataTable).add_columns(
             "Sel", "Stock #", "Serial", "Nomenclature", "Opened At", "Description", "Performed By"
@@ -147,12 +147,18 @@ class MaintenanceScreen(Screen):
         self.query_one("#weapons_table", SelectableDataTable).focus()
 
     def _reload(self) -> None:
-        self._weapons_in_room = db.list_weapons(self.app.conn, status="in_arms_room")
+        self._weapons_in_room = db.list_weapons_with_last_service(
+            self.app.conn, status="in_arms_room"
+        )
         self._weapons_in_room_by_id = {w["id"]: w for w in self._weapons_in_room}
         table = self.query_one("#weapons_table", SelectableDataTable)
         table.load_rows(
             (
-                ("", weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"]),
+                (
+                    "", weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
+                    # Date only - legacy rows may still carry a time component.
+                    (weapon["last_service_at"] or "")[:10],
+                ),
                 str(weapon["id"]),
                 " ".join((weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"])),
             )
