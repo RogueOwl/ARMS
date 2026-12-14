@@ -88,3 +88,9 @@ Input.filter {
 .actions Button {
     margin-right: 1;
 }
+
+#personnel_suggestions {
+    height: auto;
+    max-height: 6;
+    margin-bottom: 1;
+}

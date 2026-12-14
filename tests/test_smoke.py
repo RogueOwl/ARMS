@@ -1519,3 +1519,71 @@ async def _run_sign_in_batch_select():
                 " WHERE w.serial_number = 'SSN-3'"
             ).fetchone()
             assert tuple(row) == ("2026-01-05", "dirty")
+
+
+def test_sign_out_suggests_existing_personnel():
+    with _redirected_banner_path():
+        asyncio.run(_run_sign_out_suggests_existing_personnel())
+
+
+async def _run_sign_out_suggests_existing_personnel():
+    """Typing in Sign Out's "New Personnel..." lists matching existing
+    personnel; picking one selects them instead of creating a duplicate, and
+    typing an exact existing rank+name also reuses that record."""
+    from textual.widgets import OptionList
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            for serial in ("SG-1", "SG-2", "SG-3"):
+                _db.create_weapon(app.conn, "S001", serial, "M4 Carbine")
+            smith = _db.create_personnel(app.conn, "Smith", "CPT", "HQ")
+            _db.create_personnel(app.conn, "Smithers", "SGT", "")
+            _db.create_personnel(app.conn, "Jones", "PFC", "")
+
+            await pilot.click("#signout")
+            await pilot.pause()
+            suggestions = app.screen.query_one("#personnel_suggestions", OptionList)
+            new_personnel = app.screen.query_one("#new_personnel", Input)
+            assert not suggestions.display, "no suggestions before typing"
+
+            new_personnel.focus()
+            await pilot.press(*"smi")
+            await pilot.pause()
+            assert suggestions.display
+            assert suggestions.option_count == 2, "Smith and Smithers both match 'smi'"
+
+            await pilot.press("space", *"hq")
+            await pilot.pause()
+            assert suggestions.option_count == 1, "'smi hq' narrows to CPT Smith (HQ)"
+
+            await pilot.press("down", "enter")
+            await pilot.pause()
+            assert app.screen.query_one("#personnel", Select).value == smith
+            assert new_personnel.value == "" and new_personnel.disabled
+            assert not suggestions.display
+
+            await pilot.click("#signout")
+            await pilot.pause()
+            assert len(_db.list_personnel(app.conn, active_only=False)) == 3, \
+                "picking a suggestion must not create a new personnel record"
+            weapon = _db.get_weapon_by_serial(app.conn, "SG-1")
+            assert _db.get_open_signout_for_item(app.conn, weapon["id"])["personnel_id"] == smith
+
+            # Typing an existing person's exact rank+name reuses them too.
+            new_personnel.value = "cpt smith"
+            new_personnel.focus()
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert len(_db.list_personnel(app.conn, active_only=False)) == 3, \
+                "exact match should reuse the existing record"
+            weapon = _db.get_weapon_by_serial(app.conn, "SG-2")
+            assert _db.get_open_signout_for_item(app.conn, weapon["id"])["personnel_id"] == smith

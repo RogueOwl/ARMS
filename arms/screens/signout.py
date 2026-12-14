@@ -5,7 +5,9 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
+from textual import events
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, OptionList, Select, Static
+from textual.widgets.option_list import Option
 
 from arms import db
 from arms.screens.personnel import format_personnel_display, parse_rank_and_name
@@ -24,6 +26,9 @@ class SignOutScreen(Screen):
             with Vertical(classes="form-box"):
                 yield Select([], id="personnel", prompt="Select personnel")
                 yield Input(placeholder="New Personnel... (e.g. CPT Smith)", id="new_personnel")
+                # Existing personnel matching what's typed above - hidden
+                # until there's at least one match (small-terminal room).
+                yield OptionList(id="personnel_suggestions")
                 yield Input(placeholder="Signed out on (YYYY-MM-DD)", id="signed_out_at")
                 yield Input(placeholder="Expected return (optional, e.g. 2026-12-19)", id="expected_return")
                 yield Input(placeholder="Condition at sign-out (e.g. serviceable)", id="condition_out")
@@ -38,6 +43,7 @@ class SignOutScreen(Screen):
         table = self.query_one("#weapons_table", DataTable)
         table.add_columns("Stock #", "Serial", "Nomenclature", "Last Signed Out")
         self.query_one("#signed_out_at", Input).value = db.now_str()
+        self.query_one("#personnel_suggestions", OptionList).display = False
         # Personnel options must exist before _reload_weapons() tries to
         # pre-select one of them via _apply_mal_default().
         self._reload_personnel()
@@ -116,11 +122,72 @@ class SignOutScreen(Screen):
 
     def _reload_personnel(self) -> None:
         select = self.query_one("#personnel", Select)
+        # Active only: suggestions feed the Select, which only holds active
+        # personnel (an id outside its options raises InvalidSelectValueError).
+        self._personnel = list(db.list_personnel(self.app.conn))
         options = [
             (format_personnel_display(p["full_name"], p["rank"] or "", p["section"] or ""), p["id"])
-            for p in db.list_personnel(self.app.conn)
+            for p in self._personnel
         ]
         select.set_options(options)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "new_personnel":
+            self._update_suggestions(event.value)
+
+    def _update_suggestions(self, text: str) -> None:
+        """Show existing personnel whose rank/name/section contain every
+        typed word (case-insensitive), so "cpt smi" finds "CPT Smith"."""
+        suggestions = self.query_one("#personnel_suggestions", OptionList)
+        words = text.lower().split()
+        suggestions.clear_options()
+        matches = []
+        if words:
+            for p in self._personnel:
+                display = format_personnel_display(p["full_name"], p["rank"] or "", p["section"] or "")
+                if all(w in display.lower() for w in words):
+                    matches.append(Option(display, id=str(p["id"])))
+        suggestions.add_options(matches)
+        suggestions.display = bool(matches)
+
+    def on_key(self, event: events.Key) -> None:
+        # Down from New Personnel... drops into the suggestion list; Up from
+        # its first entry goes back to typing.
+        focused = self.focused
+        suggestions = self.query_one("#personnel_suggestions", OptionList)
+        if not suggestions.display:
+            return
+        if event.key == "down" and focused is self.query_one("#new_personnel", Input):
+            suggestions.focus()
+            suggestions.highlighted = 0
+            event.stop()
+            event.prevent_default()
+        elif event.key == "up" and focused is suggestions and suggestions.highlighted in (0, None):
+            self.query_one("#new_personnel", Input).focus()
+            event.stop()
+            event.prevent_default()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list.id != "personnel_suggestions":
+            return
+        # Picking a suggestion selects that existing person in the dropdown
+        # (which in turn locks/clears New Personnel... via on_select_changed)
+        # instead of creating a duplicate record.
+        self.query_one("#personnel", Select).value = int(event.option.id)
+        self.query_one("#new_personnel", Input).value = ""
+        event.option_list.display = False
+        self.query_one("#signout", Button).focus()
+
+    def _find_existing_personnel(self, text: str):
+        """An active person whose "Rank Name" matches the typed text exactly
+        (ignoring case and extra spaces), so typing out someone already on
+        the roster reuses them. Compared as whole text rather than via
+        parse_rank_and_name(), which only spots an all-caps rank."""
+        typed = " ".join(text.lower().split())
+        for p in self._personnel:
+            if " ".join(f"{p['rank'] or ''} {p['full_name']}".lower().split()) == typed:
+                return p
+        return None
 
     def _selected_weapon(self):
         table = self.query_one("#weapons_table", DataTable)
@@ -168,8 +235,12 @@ class SignOutScreen(Screen):
         # created personnel record with no sign-out to show for it.
         new_personnel_text = self.query_one("#new_personnel", Input).value.strip()
         if new_personnel_text:
-            rank, full_name = parse_rank_and_name(new_personnel_text)
-            personnel_id = db.create_personnel(self.app.conn, full_name, rank, "")
+            existing = self._find_existing_personnel(new_personnel_text)
+            if existing is not None:
+                personnel_id = existing["id"]
+            else:
+                rank, full_name = parse_rank_and_name(new_personnel_text)
+                personnel_id = db.create_personnel(self.app.conn, full_name, rank, "")
         else:
             select = self.query_one("#personnel", Select)
             if select.is_blank():
