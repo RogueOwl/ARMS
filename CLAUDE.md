@@ -160,3 +160,9 @@ Spec details that matter:
 **All three build scripts must exclude a stale `build/` directory** from what gets pip-installed. setuptools reuses an existing `build/lib` instead of re-copying the source, so a leftover one from an earlier local build silently ships old code. This was caught for real: a locally built RPM was missing the admin-role changes even though tests passed. CI never hits it because it uses a fresh checkout. `build-deb.sh`/`build-rpm.sh` and the Arch container branch remove it from their source copy. The Arch host branch deletes `$REPO_ROOT/build` itself, because the PKGBUILD installs straight from the repo.
 
 Validate the same way as the other packages: install the RPM in a clean `fedora` container, then drive the installed venv's `ArmsApp` through `app.run_test()`.
+
+## AUR packaging
+
+`packaging/aur/` holds the PKGBUILD and `.SRCINFO` that get pushed to the AUR (`ssh://aur@aur.archlinux.org/arms-tui.git`). Unlike `scripts/build-arch.sh`, it does **not** vendor a venv: AUR guidelines want system dependencies, and `python-textual` is in Arch's `[extra]` repo, so it builds a wheel from the GitHub tag tarball and installs it into the system `site-packages` (`arch=('any')`). `check()` runs the full test suite against Arch's Textual, which is what catches a Textual upgrade breaking the app. Its `source=` is the public `archive/refs/tags/v$pkgver.tar.gz` URL, so it only works for AUR users while the GitHub repo is public.
+
+On each release, after pushing the tag: bump `pkgver` (reset `pkgrel=1`), run `updpkgsums`, then `makepkg --printsrcinfo > .SRCINFO`, test with `makepkg -f`, and copy both files into the AUR git clone to push.

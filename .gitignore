@@ -13,3 +13,6 @@ packaging/pkg/
 *.pkg.tar.*
 packaging/arms-tui.spec
 *.rpm
+packaging/aur/src/
+packaging/aur/pkg/
+packaging/aur/*.tar.gz

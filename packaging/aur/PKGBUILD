@@ -1,0 +1,29 @@
+# Maintainer: RogueOwl <rogueowl2751@proton.me>
+pkgname=arms-tui
+pkgver=0.10.3
+pkgrel=1
+pkgdesc="Arms Room Management System - terminal UI for tracking arms room equipment"
+arch=('any')
+url="https://github.com/RogueOwl/ARMS"
+license=('MIT')
+depends=('python' 'python-textual')
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+checkdepends=('python-pytest')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('126d5a0e63e0885ad6d72bfd0fa7ccdf02dd6297def77a0586c51d46b30ff03c')
+
+build() {
+  cd "ARMS-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+check() {
+  cd "ARMS-$pkgver"
+  PYTHONPATH="$PWD" python -m pytest tests/ -q
+}
+
+package() {
+  cd "ARMS-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

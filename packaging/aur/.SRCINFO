@@ -1,0 +1,18 @@
+pkgbase = arms-tui
+	pkgdesc = Arms Room Management System - terminal UI for tracking arms room equipment
+	pkgver = 0.10.3
+	pkgrel = 1
+	url = https://github.com/RogueOwl/ARMS
+	arch = any
+	license = MIT
+	checkdepends = python-pytest
+	makedepends = python-build
+	makedepends = python-installer
+	makedepends = python-setuptools
+	makedepends = python-wheel
+	depends = python
+	depends = python-textual
+	source = arms-tui-0.10.3.tar.gz::https://github.com/RogueOwl/ARMS/archive/refs/tags/v0.10.3.tar.gz
+	sha256sums = 126d5a0e63e0885ad6d72bfd0fa7ccdf02dd6297def77a0586c51d46b30ff03c
+
+pkgname = arms-tui
