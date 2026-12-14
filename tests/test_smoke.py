@@ -178,9 +178,9 @@ async def _run_smoke():
             await pilot.pause()
             so_table = app.screen.query_one("#signouts_table", DataTable)
             assert so_table.row_count == 1, f"expected 1 open signout, got {so_table.row_count}"
-            assert str(so_table.get_cell_at((0, 0))) == "R005", \
+            assert str(so_table.get_cell_at((0, 1))) == "R005", \
                 "sign-in list should show stock number, not the internal id"
-            assert str(so_table.get_cell_at((0, 3))) == "SGT Smith (1st Platoon)", \
+            assert str(so_table.get_cell_at((0, 4))) == "SGT Smith (1st Platoon)", \
                 "sign-in list should show 'Rank Name (Section)', not just the name"
             signed_in_at_input = app.screen.query_one("#signed_in_at", Input)
             assert signed_in_at_input.value, "signed_in_at should be pre-filled with the current date"
@@ -1350,7 +1350,7 @@ async def _run_filter_boxes_filter_tables_as_you_type():
             await pilot.press("r", "i", "v")
             await pilot.pause()
             stable = app.screen.query_one("#signouts_table", DataTable)
-            assert stable.row_count == 1 and str(stable.get_cell_at((0, 1))) == "XK-200"
+            assert stable.row_count == 1 and str(stable.get_cell_at((0, 2))) == "XK-200"
             await pilot.press("z")
             await pilot.pause()
             assert stable.row_count == 0, "no sign-out matches 'rivz'"
@@ -1413,3 +1413,80 @@ async def _run_dashboard_arrow_key_navigation():
             await pilot.press("right", "enter")
             await pilot.pause()
             assert app.screen.__class__.__name__ == "SignOutScreen"
+
+
+def test_sign_in_batch_select():
+    with _redirected_banner_path():
+        asyncio.run(_run_sign_in_batch_select())
+
+
+async def _run_sign_in_batch_select():
+    """Sign In uses the same Shift+ range multi-select as Maintenance: the
+    selected weapons are all signed in with the shared form values, and
+    a resort first must not send the wrong rows."""
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            conn = app.conn
+            user_id = app.current_user["id"]
+            person = _db.create_personnel(conn, "Smith", "SGT", "")
+            for i in range(1, 5):
+                weapon_id = _db.create_weapon(conn, f"S00{i}", f"SSN-{i}", "M4 Carbine")
+                _db.open_signout(conn, weapon_id, person, user_id, "2026-01-01", None, "ok", "")
+
+            await pilot.click("#signin")
+            await pilot.pause()
+            table = app.screen.query_one("#signouts_table", DataTable)
+            assert table.row_count == 4
+            assert app.focused is table, "table should be focused so Shift+ works right away"
+
+            def marks():
+                return [str(table.get_cell_at((r, 0))) for r in range(table.row_count)]
+
+            def serial_at(r):
+                return str(table.get_cell_at((r, 2)))
+
+            assert marks() == ["*", "", "", ""]
+            await pilot.press("shift+down", "shift+down")
+            await pilot.pause()
+            assert marks() == ["*", "*", "*", ""]
+
+            # Resort by serial descending: selection collapses to row 0
+            # rather than silently pointing at different weapons.
+            await pilot.press("]", "]", "r")
+            await pilot.pause()
+            assert serial_at(0) == "SSN-4"
+            assert marks() == ["*", "", "", ""]
+
+            # Select the top two (SSN-4, SSN-3) and sign them in to maintenance.
+            await pilot.press("shift+down")
+            await pilot.pause()
+            assert marks() == ["*", "*", "", ""]
+            app.screen.query_one("#signed_in_at", Input).value = "2026-01-05"
+            app.screen.query_one("#condition_in", Input).value = "dirty"
+            app.screen.query_one("#send_to_maintenance").value = True
+            await pilot.pause()
+            app.screen.query_one("#maintenance_description", Input).value = "needs cleaning"
+            await pilot.click("#signin")
+            await pilot.pause()
+
+            still_out = sorted(s["serial_number"] for s in _db.list_open_signouts(conn))
+            assert still_out == ["SSN-1", "SSN-2"], still_out
+            assert table.row_count == 2 and marks() == ["*", ""]
+            for serial in ("SSN-3", "SSN-4"):
+                weapon = _db.get_weapon_by_serial(conn, serial)
+                assert weapon["status"] == "in_maintenance"
+            records = _db.list_open_service_records(conn)
+            assert sorted(r["serial_number"] for r in records) == ["SSN-3", "SSN-4"]
+            assert all(r["description"] == "needs cleaning" and r["opened_at"] == "2026-01-05" for r in records)
+            row = conn.execute(
+                "SELECT signed_in_at, condition_in FROM signouts s JOIN weapons w ON w.id = s.item_id"
+                " WHERE w.serial_number = 'SSN-3'"
+            ).fetchone()
+            assert tuple(row) == ("2026-01-05", "dirty")
