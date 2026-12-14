@@ -1643,6 +1643,10 @@ async def _run_merge_personnel():
             assert dup not in [v for _, v in select._options], "can't merge into yourself"
             select.value = keep
             await pilot.pause()
+            # Same button position as the refused click above: wait out the
+            # double-click window or this press gets swallowed (see
+            # CLAUDE.md's "Known layout gotcha").
+            await asyncio.sleep(0.6)
             await pilot.click("#merge")
             await pilot.pause()
 
