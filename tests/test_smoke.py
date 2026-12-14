@@ -1227,3 +1227,137 @@ async def _run_optic_edit_and_delete():
             assert _db.get_optic_by_serial(app.conn, "ACOG-009") is None
             assert _db.get_optics_for_item(app.conn, weapon_id) == []
             assert _db.get_optic_by_serial(app.conn, "M68-001") is not None
+
+
+def test_filter_boxes_filter_tables_as_you_type():
+    with _redirected_banner_path():
+        asyncio.run(_run_filter_boxes_filter_tables_as_you_type())
+
+
+async def _run_filter_boxes_filter_tables_as_you_type():
+    """Every weapon/optic/personnel table has a FilterInput above it that
+    narrows the rows on each keystroke (typed here via pilot.press, not by
+    setting .value, so it goes through the real Input.Changed path), keeps
+    the current sort, and hands focus back and forth with Enter and '/'.
+    Also checks Sign Out's per-keystroke rebuild doesn't wipe a personnel
+    pick made by hand for the weapon still under the cursor."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            _db.create_weapon(app.conn, "R001", "XK-100", "M4 Carbine")
+            _db.create_weapon(app.conn, "R002", "XK-200", "M4 Carbine")
+            _db.create_weapon(app.conn, "R003", "ZZ-300", "M249 SAW")
+            _db.create_personnel(app.conn, "Rivera", "SGT", "1st PLT")
+            _db.create_personnel(app.conn, "Nguyen", "SPC", "2nd PLT")
+
+            def serials(table):
+                return [str(table.get_cell_at((r, 1))) for r in range(table.row_count)]
+
+            # Weapons: filter by serial, then by stock number, case-insensitive.
+            await pilot.click("#weapons")
+            await pilot.pause()
+            table = app.screen.query_one("#weapons_table", DataTable)
+            filter_box = app.screen.query_one(".filter", Input)
+            filter_box.focus()
+            await pilot.press("x", "k")
+            await pilot.pause()
+            assert serials(table) == ["XK-100", "XK-200"], "lowercase 'xk' should match XK- serials"
+
+            # Sort descending by serial, then narrow further - sort must hold.
+            table.focus()
+            await pilot.press("]", "r")
+            await pilot.pause()
+            assert serials(table) == ["XK-200", "XK-100"]
+            await pilot.press("/")
+            await pilot.pause()
+            assert app.focused is filter_box, "'/' in the table should jump to its filter box"
+            await pilot.press("backspace", "backspace", "r", "0")
+            await pilot.pause()
+            assert serials(table) == ["ZZ-300", "XK-200", "XK-100"], \
+                "'r0' matches every stock #, still sorted by serial descending"
+            await pilot.press("0", "3")
+            await pilot.pause()
+            assert serials(table) == ["ZZ-300"], "stock number R003 only"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.focused is table, "Enter in the filter box should hand focus to the table"
+            filter_box.value = ""
+            await pilot.pause()
+            assert table.row_count == 3, "clearing the filter should bring every row back"
+            await pilot.click("#back")
+            await pilot.pause()
+
+            # Personnel: filter by name.
+            await pilot.click("#personnel")
+            await pilot.pause()
+            app.screen.query_one(".filter", Input).focus()
+            await pilot.press("n", "g", "u")
+            await pilot.pause()
+            ptable = app.screen.query_one("#personnel_table", DataTable)
+            assert ptable.row_count == 1 and str(ptable.get_cell_at((0, 1))) == "Nguyen"
+            await pilot.click("#back")
+            await pilot.pause()
+
+            # Sign Out: pick someone by hand for XK-200, then type a filter
+            # that keeps XK-200 visible - the pick must survive each rebuild.
+            await pilot.click("#signout")
+            await pilot.pause()
+            wtable = app.screen.query_one("#weapons_table", DataTable)
+            wtable.move_cursor(row=1)
+            await pilot.pause()
+            assert str(wtable.get_cell_at((1, 1))) == "XK-200"
+            rivera = [p for p in _db.list_personnel(app.conn) if p["full_name"] == "Rivera"][0]
+            select = app.screen.query_one("#personnel", Select)
+            select.value = rivera["id"]
+            await pilot.pause()
+            app.screen.query_one(".filter", Input).focus()
+            await pilot.press("2", "0", "0")
+            await pilot.pause()
+            assert serials(wtable) == ["XK-200"]
+            assert select.value == rivera["id"], "filtering shouldn't clobber a hand-picked person"
+            app.screen.query_one("#condition_out", Input).value = "serviceable"
+            await pilot.click("#signout")
+            await pilot.pause()
+            weapon = _db.get_weapon_by_serial(app.conn, "XK-200")
+            signout = _db.get_open_signout_for_item(app.conn, weapon["id"])
+            assert signout is not None and signout["personnel_id"] == rivera["id"], \
+                "the filtered-to weapon should be the one signed out"
+
+            # Sign In: filter by the personnel name on the sign-out.
+            await pilot.click("#signin")
+            await pilot.pause()
+            app.screen.query_one(".filter", Input).focus()
+            await pilot.press("r", "i", "v")
+            await pilot.pause()
+            stable = app.screen.query_one("#signouts_table", DataTable)
+            assert stable.row_count == 1 and str(stable.get_cell_at((0, 1))) == "XK-200"
+            await pilot.press("z")
+            await pilot.pause()
+            assert stable.row_count == 0, "no sign-out matches 'rivz'"
+            await pilot.click("#back")
+            await pilot.pause()
+
+            # Maintenance: filter, then sending to maintenance sends the
+            # visible (filtered) row, not whatever used to sit at that position.
+            await pilot.click("#maintenance")
+            await pilot.pause()
+            mtable = app.screen.query_one("#weapons_table", DataTable)
+            app.screen.query(".filter").first(Input).focus()
+            await pilot.press("z", "z")
+            await pilot.pause()
+            assert str(mtable.get_cell_at((0, 2))) == "ZZ-300" and mtable.row_count == 1
+            assert mtable.selected_rows == {0}
+            await pilot.click("#send")
+            await pilot.pause()
+            app.screen.query_one("#description", Input).value = "cleaning"
+            await pilot.click("#send")
+            await pilot.pause()
+            assert _db.get_weapon_by_serial(app.conn, "ZZ-300")["status"] == "in_maintenance"
+            assert _db.get_weapon_by_serial(app.conn, "XK-100")["status"] == "in_arms_room"

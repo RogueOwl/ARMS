@@ -9,7 +9,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Sel
 
 from arms import db
 from arms.screens.weapons import ConfirmDeleteModal
-from arms.sortable import SortableDataTable
+from arms.sortable import FilterInput, SortableDataTable
 
 
 class AddOpticModal(ModalScreen[bool]):
@@ -141,6 +141,7 @@ class OpticsScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
+            yield FilterInput("optics_table", "Filter by serial, type, or assigned weapon serial...")
             yield SortableDataTable(id="optics_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Add Optic", id="add", variant="primary")
@@ -162,17 +163,16 @@ class OpticsScreen(Screen):
         self._reload()
 
     def _reload(self) -> None:
-        table = self.query_one("#optics_table", DataTable)
-        table.clear()
+        table = self.query_one("#optics_table", SortableDataTable)
+        rows = []
         for o in db.list_optics(self.app.conn):
             assigned_to = (
                 f"{o['item_serial']} - {o['item_nomenclature']}" if o["assigned_item_id"] else ""
             )
-            table.add_row(
-                str(o["id"]), o["serial_number"], o["optic_type"], assigned_to,
-                o["notes"] or "", key=str(o["id"]),
-            )
-        table.reset_sort_state()
+            cells = (str(o["id"]), o["serial_number"], o["optic_type"], assigned_to, o["notes"] or "")
+            search = " ".join((o["serial_number"], o["optic_type"], o["item_serial"] or ""))
+            rows.append((cells, str(o["id"]), search))
+        table.load_rows(rows)
 
     def _selected_optic(self):
         table = self.query_one("#optics_table", DataTable)

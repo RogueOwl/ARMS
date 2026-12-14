@@ -10,7 +10,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
 from arms import db
-from arms.sortable import SortableDataTable
+from arms.sortable import FilterInput, SortableDataTable
 
 STATUS_LABELS = {
     "in_arms_room": "In Arms Room",
@@ -151,6 +151,7 @@ class WeaponsScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
+            yield FilterInput("weapons_table", "Filter by stock #, serial, or nomenclature...")
             yield SortableDataTable(id="weapons_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Add Weapon(s)", id="add", variant="primary")
@@ -170,21 +171,22 @@ class WeaponsScreen(Screen):
         self._reload()
 
     def _reload(self) -> None:
-        table = self.query_one("#weapons_table", DataTable)
-        table.clear()
+        table = self.query_one("#weapons_table", SortableDataTable)
+        rows = []
         for weapon in db.list_weapons(self.app.conn):
             optics = db.get_optics_for_item(self.app.conn, weapon["id"])
             optics_display = ", ".join(f"{o['optic_type']} {o['serial_number']}" for o in optics)
-            table.add_row(
+            cells = (
                 weapon["stock_number"],
                 weapon["serial_number"],
                 weapon["nomenclature"],
                 STATUS_LABELS.get(weapon["status"], weapon["status"]),
                 optics_display,
                 weapon["notes"] or "",
-                key=str(weapon["id"]),
             )
-        table.reset_sort_state()
+            search = " ".join((weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"]))
+            rows.append((cells, str(weapon["id"]), search))
+        table.load_rows(rows)
 
     def _selected_weapon(self):
         table = self.query_one("#weapons_table", DataTable)

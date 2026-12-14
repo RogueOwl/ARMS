@@ -71,6 +71,10 @@ DataTable {
     max-height: 12;
 }
 
+Input.filter {
+    margin-bottom: 1;
+}
+
 .field-row {
     height: auto;
     margin-bottom: 1;

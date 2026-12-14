@@ -11,7 +11,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Header, Input, Label, Static
 
 from arms import db
-from arms.sortable import SortableDataTable
+from arms.sortable import FilterInput, SortableDataTable
 
 
 class SelectableDataTable(SortableDataTable):
@@ -207,6 +207,7 @@ class MaintenanceScreen(Screen):
                 "select several, then send to maintenance together):",
                 classes="stats",
             )
+            yield FilterInput("weapons_table", "Filter by stock #, serial, or nomenclature...")
             yield SelectableDataTable(id="weapons_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Send to Maintenance", id="send", variant="primary")
@@ -216,6 +217,7 @@ class MaintenanceScreen(Screen):
                 "select several, then return them to service together):",
                 classes="stats",
             )
+            yield FilterInput("service_table", "Filter by stock #, serial, or nomenclature...")
             yield SelectableDataTable(id="service_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Return to Service", id="return", variant="primary")
@@ -243,27 +245,31 @@ class MaintenanceScreen(Screen):
         self._weapons_in_room = db.list_weapons(self.app.conn, status="in_arms_room")
         self._weapons_in_room_by_id = {w["id"]: w for w in self._weapons_in_room}
         table = self.query_one("#weapons_table", SelectableDataTable)
-        table.clear()
-        for weapon in self._weapons_in_room:
-            table.add_row(
-                "", weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
-                key=str(weapon["id"]),
+        table.load_rows(
+            (
+                ("", weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"]),
+                str(weapon["id"]),
+                " ".join((weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"])),
             )
-        table.reset_sort_state()
+            for weapon in self._weapons_in_room
+        )
         table.reset_selection(0)
         self._render_selection(table)
 
         self._open_service_records = db.list_open_service_records(self.app.conn)
         self._open_service_records_by_id = {r["id"]: r for r in self._open_service_records}
         service_table = self.query_one("#service_table", SelectableDataTable)
-        service_table.clear()
-        for rec in self._open_service_records:
-            service_table.add_row(
-                "", rec["stock_number"], rec["serial_number"], rec["nomenclature"],
-                rec["opened_at"], rec["description"], rec["performed_by"] or "",
-                key=str(rec["id"]),
+        service_table.load_rows(
+            (
+                (
+                    "", rec["stock_number"], rec["serial_number"], rec["nomenclature"],
+                    rec["opened_at"], rec["description"], rec["performed_by"] or "",
+                ),
+                str(rec["id"]),
+                " ".join((rec["stock_number"], rec["serial_number"], rec["nomenclature"])),
             )
-        service_table.reset_sort_state()
+            for rec in self._open_service_records
+        )
         service_table.reset_selection(0)
         self._render_selection(service_table)
 
@@ -281,6 +287,14 @@ class MaintenanceScreen(Screen):
         # refers to different rows than what's highlighted.
         table = event.data_table
         table.reset_selection(0)
+        self._render_selection(table)
+
+    def on_sortable_data_table_filtered(self, event: SortableDataTable.Filtered) -> None:
+        # Filtering rebuilds the rows, so position-based selection is stale
+        # for the same reason as after a sort. Keep the cursor row (the
+        # table restores it if it's still visible) and collapse to that.
+        table = event.data_table
+        table.reset_selection(table.cursor_row)
         self._render_selection(table)
 
     def _render_selection(self, table: SelectableDataTable) -> None:

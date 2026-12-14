@@ -9,7 +9,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Sel
 
 from arms import db
 from arms.screens.personnel import format_personnel_display, parse_rank_and_name
-from arms.sortable import SortableDataTable
+from arms.sortable import FilterInput, SortableDataTable
 
 
 class SignOutScreen(Screen):
@@ -19,6 +19,7 @@ class SignOutScreen(Screen):
         yield Header()
         with VerticalScroll(classes="panel"):
             yield Static("Select a weapon below, then fill in the sign-out details.", classes="stats")
+            yield FilterInput("weapons_table", "Filter by stock #, serial, or nomenclature...")
             yield SortableDataTable(id="weapons_table", cursor_type="row")
             with Vertical(classes="form-box"):
                 yield Select([], id="personnel", prompt="Select personnel")
@@ -47,24 +48,30 @@ class SignOutScreen(Screen):
         self._reload_weapons()
 
     def _reload_weapons(self) -> None:
-        table = self.query_one("#weapons_table", DataTable)
-        table.clear()
-        for weapon in db.list_weapons(self.app.conn, status="in_arms_room"):
-            table.add_row(
-                weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
-                key=str(weapon["id"]),
+        table = self.query_one("#weapons_table", SortableDataTable)
+        table.load_rows(
+            (
+                (weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"]),
+                str(weapon["id"]),
+                " ".join((weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"])),
             )
-        table.reset_sort_state()
+            for weapon in db.list_weapons(self.app.conn, status="in_arms_room")
+        )
         # Explicit call, not just reliance on RowHighlighted - that message is
         # posted asynchronously and isn't guaranteed to arrive right after
         # clear()/add_row() (see CLAUDE.md's "Known layout gotcha" #3).
-        self._apply_mal_default(self._selected_weapon())
+        # force: _reload_personnel() just reset the Select's options, so the
+        # default must be re-applied even if the same weapon is still selected.
+        self._apply_mal_default(self._selected_weapon(), force=True)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         if event.data_table.id != "weapons_table":
             return
-        weapon = db.get_weapon(self.app.conn, int(event.row_key.value))
-        self._apply_mal_default(weapon)
+        # The cursor's *current* row, not event.row_key - a filter rebuild
+        # can queue several RowHighlighted messages (row 0 after clear(),
+        # then the restored cursor row), and acting on a stale one would
+        # briefly apply the wrong weapon's MAL default.
+        self._apply_mal_default(self._selected_weapon())
 
     def on_sortable_data_table_sorted(self, event: SortableDataTable.Sorted) -> None:
         if event.data_table.id == "weapons_table":
@@ -73,14 +80,27 @@ class SignOutScreen(Screen):
             # different weapon under it.
             self._apply_mal_default(self._selected_weapon())
 
-    def _apply_mal_default(self, weapon) -> None:
+    def on_sortable_data_table_filtered(self, event: SortableDataTable.Filtered) -> None:
+        if event.data_table.id == "weapons_table":
+            self._apply_mal_default(self._selected_weapon())
+
+    def _apply_mal_default(self, weapon, force: bool = False) -> None:
         """Pre-fill the personnel Select with the MAL-assigned person for the
         selected weapon, or clear it if there isn't one. Setting .value also
         fires on_select_changed, which locks/clears New Personnel... for us -
         no separate locking logic needed here. The active check avoids
         Select.value raising InvalidSelectValueError when the assigned person
         was later deactivated and so is missing from the Select's own options
-        (db.list_personnel defaults to active_only=True)."""
+        (db.list_personnel defaults to active_only=True).
+
+        Skipped when the weapon under the cursor hasn't changed since the
+        last call (unless force) - typing in the filter box rebuilds the
+        table on every keystroke, and re-applying each time would wipe out a
+        personnel pick the armorer made by hand for that same weapon."""
+        weapon_id = weapon["id"] if weapon else None
+        if not force and weapon_id == getattr(self, "_mal_weapon_id", object()):
+            return
+        self._mal_weapon_id = weapon_id
         select = self.query_one("#personnel", Select)
         personnel_id = weapon["assigned_personnel_id"] if weapon else None
         if personnel_id:

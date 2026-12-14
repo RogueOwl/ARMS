@@ -26,6 +26,14 @@ having to notice a row reordering. add_columns() is overridden to remember
 each column's original label text (in _base_column_labels) purely so the
 arrow can be appended fresh each time rather than accumulating onto a label
 that already has one stuck on it from a previous sort.
+
+Filtering: screens populate the table through load_rows() (not add_row()
+directly), handing over every row along with the text it should be
+searchable by. The table keeps that full list and set_filter() rebuilds the
+visible rows from it on every keystroke of a FilterInput (below), keeping the
+current sort and - if it's still visible - the row under the cursor. Posts
+Filtered() afterward, for screens whose state depends on which row sits
+where (same reasons they listen for Sorted).
 """
 
 from __future__ import annotations
@@ -35,7 +43,7 @@ from rich.text import Text
 from textual.binding import Binding
 from textual.message import Message
 from textual.render import measure
-from textual.widgets import DataTable
+from textual.widgets import DataTable, Input
 
 
 class SortableDataTable(DataTable):
@@ -44,7 +52,13 @@ class SortableDataTable(DataTable):
             self.data_table = data_table
             super().__init__()
 
+    class Filtered(Message):
+        def __init__(self, data_table: "SortableDataTable") -> None:
+            self.data_table = data_table
+            super().__init__()
+
     BINDINGS = [
+        Binding("/", "focus_filter", "Filter", show=False),
         Binding("]", "sort_next_column", "Sort: next column", show=False),
         Binding("[", "sort_prev_column", "Sort: previous column", show=False),
         Binding("r", "sort_reverse", "Sort: reverse direction", show=False),
@@ -53,6 +67,9 @@ class SortableDataTable(DataTable):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._base_column_labels: dict = {}
+        # (cells, key, search_text) for every row, visible or filtered out.
+        self._all_rows: list[tuple[tuple, str, str]] = []
+        self._filter_text = ""
 
     def add_columns(self, *labels):
         keys = super().add_columns(*labels)
@@ -61,6 +78,42 @@ class SortableDataTable(DataTable):
                 label = label[0]
             self._base_column_labels[key] = label
         return keys
+
+    def load_rows(self, rows) -> None:
+        """Replace the table's contents. `rows` is an iterable of
+        (cells, key, search_text) - search_text is what the filter box
+        matches against (case-insensitive substring), so each screen decides
+        which fields are searchable. Resets the sort, like every reload did
+        before filtering existed, but keeps whatever filter is typed."""
+        self._all_rows = [(tuple(cells), key, search_text.casefold()) for cells, key, search_text in rows]
+        self._render_filtered_rows()
+        self.reset_sort_state()
+
+    def set_filter(self, text: str) -> None:
+        self._filter_text = text.strip().casefold()
+        cursor_key = None
+        if self.row_count:
+            cursor_key, _ = self.coordinate_to_cell_key(self.cursor_coordinate)
+        self._render_filtered_rows()
+        sort_column_key = getattr(self, "_sort_column_key", None)
+        if sort_column_key is not None:
+            self.sort(sort_column_key, reverse=self._sort_reverse)
+        if cursor_key is not None and cursor_key in self.rows:
+            self.move_cursor(row=self.get_row_index(cursor_key))
+        self.post_message(self.Filtered(self))
+
+    def _render_filtered_rows(self) -> None:
+        self.clear()
+        needle = self._filter_text
+        for cells, key, search_text in self._all_rows:
+            if not needle or needle in search_text:
+                self.add_row(*cells, key=key)
+
+    def action_focus_filter(self) -> None:
+        for filter_input in self.screen.query(FilterInput):
+            if filter_input.table_id == self.id:
+                filter_input.focus()
+                return
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         # Caught here, on the table itself, before this would otherwise just
@@ -132,3 +185,29 @@ class SortableDataTable(DataTable):
         self._sort_reverse = False
         self._sort_cursor_index = 0
         self._refresh_header_labels()
+
+
+class FilterInput(Input):
+    """A search box that filters the SortableDataTable with id `table_id` as
+    you type. Enter or Down hands focus to the table (so arrow keys, sorting
+    and selection work right away); '/' in the table comes back here."""
+
+    BINDINGS = [Binding("down", "focus_table", "To table", show=False)]
+
+    def __init__(self, table_id: str, placeholder: str = "Filter...", **kwargs) -> None:
+        super().__init__(placeholder=placeholder, classes="filter", **kwargs)
+        self.table_id = table_id
+
+    def _table(self) -> SortableDataTable:
+        return self.screen.query_one(f"#{self.table_id}", SortableDataTable)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        event.stop()
+        self._table().set_filter(event.value)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.action_focus_table()
+
+    def action_focus_table(self) -> None:
+        self._table().focus()

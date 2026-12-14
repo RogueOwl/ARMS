@@ -17,7 +17,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Label, Select, St
 
 from arms import db
 from arms.screens.personnel import format_personnel_display
-from arms.sortable import SortableDataTable
+from arms.sortable import FilterInput, SortableDataTable
 
 
 class AssignMALModal(ModalScreen[bool]):
@@ -71,6 +71,7 @@ class MALScreen(Screen):
                 "person for whichever weapon is selected there.",
                 classes="stats",
             )
+            yield FilterInput("mal_table", "Filter by stock #, serial, or assigned name...")
             yield SortableDataTable(id="mal_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Assign", id="assign", variant="primary")
@@ -87,8 +88,8 @@ class MALScreen(Screen):
         self._reload()
 
     def _reload(self) -> None:
-        table = self.query_one("#mal_table", DataTable)
-        table.clear()
+        table = self.query_one("#mal_table", SortableDataTable)
+        rows = []
         for w in db.list_weapons_with_mal(self.app.conn):
             assigned_to = (
                 format_personnel_display(
@@ -97,11 +98,10 @@ class MALScreen(Screen):
                 if w["assigned_personnel_id"]
                 else ""
             )
-            table.add_row(
-                w["stock_number"], w["serial_number"], w["nomenclature"], assigned_to,
-                key=str(w["id"]),
-            )
-        table.reset_sort_state()
+            cells = (w["stock_number"], w["serial_number"], w["nomenclature"], assigned_to)
+            search = " ".join((w["stock_number"], w["serial_number"], w["nomenclature"], assigned_to))
+            rows.append((cells, str(w["id"]), search))
+        table.load_rows(rows)
 
     def _selected_weapon(self):
         table = self.query_one("#mal_table", DataTable)

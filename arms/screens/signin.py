@@ -9,7 +9,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Sta
 
 from arms import db
 from arms.screens.personnel import format_personnel_display
-from arms.sortable import SortableDataTable
+from arms.sortable import FilterInput, SortableDataTable
 
 
 class SignInScreen(Screen):
@@ -19,6 +19,7 @@ class SignInScreen(Screen):
         yield Header()
         with VerticalScroll(classes="panel"):
             yield Static("Select a signed-out weapon below, then record its return.", classes="stats")
+            yield FilterInput("signouts_table", "Filter by stock #, serial, or personnel name...")
             yield SortableDataTable(id="signouts_table", cursor_type="row")
             with Vertical(classes="form-box"):
                 yield Input(placeholder="Signed in on (YYYY-MM-DD)", id="signed_in_at")
@@ -51,17 +52,19 @@ class SignInScreen(Screen):
         self._reload()
 
     def _reload(self) -> None:
-        table = self.query_one("#signouts_table", DataTable)
-        table.clear()
+        table = self.query_one("#signouts_table", SortableDataTable)
+        rows = []
         for s in db.list_open_signouts(self.app.conn):
             personnel_display = format_personnel_display(
                 s["personnel_name"], s["personnel_rank"] or "", s["personnel_section"] or ""
             )
-            table.add_row(
+            cells = (
                 s["stock_number"], s["serial_number"], s["nomenclature"],
-                personnel_display, s["signed_out_at"], key=str(s["id"]),
+                personnel_display, s["signed_out_at"],
             )
-        table.reset_sort_state()
+            search = " ".join((s["stock_number"], s["serial_number"], s["nomenclature"], personnel_display))
+            rows.append((cells, str(s["id"]), search))
+        table.load_rows(rows)
 
     def _selected_signout_id(self) -> int | None:
         table = self.query_one("#signouts_table", DataTable)

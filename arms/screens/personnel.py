@@ -10,7 +10,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
 from arms import db
-from arms.sortable import SortableDataTable
+from arms.sortable import FilterInput, SortableDataTable
 
 # Ranks are conventionally written in all-caps, 2-4 characters, sometimes
 # with a digit (1LT, CPT, WO1, SSG, ...), which is enough to tell a leading
@@ -111,6 +111,7 @@ class PersonnelScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
+            yield FilterInput("personnel_table", "Filter by name, rank, or section...")
             yield SortableDataTable(id="personnel_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Add Personnel", id="add", variant="primary")
@@ -128,14 +129,16 @@ class PersonnelScreen(Screen):
         self._reload()
 
     def _reload(self) -> None:
-        table = self.query_one("#personnel_table", DataTable)
-        table.clear()
+        table = self.query_one("#personnel_table", SortableDataTable)
+        rows = []
         for p in db.list_personnel(self.app.conn, active_only=False):
-            table.add_row(
+            cells = (
                 str(p["id"]), p["full_name"], p["rank"] or "", p["section"] or "",
-                "Yes" if p["active"] else "No", key=str(p["id"]),
+                "Yes" if p["active"] else "No",
             )
-        table.reset_sort_state()
+            search = " ".join((p["full_name"], p["rank"] or "", p["section"] or ""))
+            rows.append((cells, str(p["id"]), search))
+        table.load_rows(rows)
 
     def _selected_personnel(self):
         table = self.query_one("#personnel_table", DataTable)
