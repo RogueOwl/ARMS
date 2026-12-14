@@ -14,7 +14,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from textual.widgets import DataTable, Input, Label, Select, Static, TextArea
+from textual.widgets import Button, DataTable, Input, Label, Select, Static, TextArea
 
 from arms import branding as _branding
 from arms import db as _db
@@ -133,6 +133,13 @@ async def _run_smoke():
             assert isinstance(app.screen, AssignOpticModal)
             offered = [value for _, value in app.screen.query_one("#item", Select)._options]
             assert 1 not in offered, f"weapon with an optic still offered: {offered}"
+            # Regression: Assign with no weapon picked used to crash (the
+            # empty Select's NULL slipped past an `== Select.BLANK` check).
+            app.screen.query_one("#assign", Button).press()
+            await pilot.pause()
+            assert isinstance(app.screen, AssignOpticModal), "modal should stay open"
+            assert "Select a weapon" in str(app.screen.query_one("#error", Label).render())
+            assert _db.get_optic_by_serial(app.conn, "ACOG-002")["assigned_item_id"] is None
             await pilot.click("#cancel")
             await pilot.pause()
             await pilot.click("#back")

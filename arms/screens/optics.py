@@ -126,12 +126,13 @@ class AssignOpticModal(ModalScreen[bool]):
         if event.button.id == "cancel":
             self.dismiss(False)
             return
-        item_id = self.query_one("#item", Select).value
-        error = self.query_one("#error", Label)
-        if item_id is None or item_id == Select.BLANK:
-            error.update("Select a weapon.")
+        select = self.query_one("#item", Select)
+        # is_blank(), not `== Select.BLANK`: an empty Select holds
+        # Select.NULL, which doesn't equal BLANK (see CLAUDE.md).
+        if select.is_blank():
+            self.query_one("#error", Label).update("Select a weapon.")
             return
-        db.assign_optic(self.app.conn, self.optic_row["id"], item_id)
+        db.assign_optic(self.app.conn, self.optic_row["id"], select.value)
         self.dismiss(True)
 
 
