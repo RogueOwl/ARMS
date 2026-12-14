@@ -1361,3 +1361,42 @@ async def _run_filter_boxes_filter_tables_as_you_type():
             await pilot.pause()
             assert _db.get_weapon_by_serial(app.conn, "ZZ-300")["status"] == "in_maintenance"
             assert _db.get_weapon_by_serial(app.conn, "XK-100")["status"] == "in_arms_room"
+
+
+def test_dashboard_arrow_key_navigation():
+    with _redirected_banner_path():
+        asyncio.run(_run_dashboard_arrow_key_navigation())
+
+
+async def _run_dashboard_arrow_key_navigation():
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+        async with app.run_test(size=(100, 50)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await pilot.click("#create")
+            await pilot.pause()
+
+            # First menu button is focused on arrival, no Tab needed.
+            assert app.focused.id == "weapons"
+            # Grid is 4 wide: right steps one, down jumps a row.
+            expected = [
+                ("right", "signout"),
+                ("down", "mal"),
+                ("right", "personnel"),
+                ("down", "logout"),     # short last row: lands on its last button
+                ("down", "logout"),     # already on last row: no-op
+                ("left", "branding"),
+                ("up", "optics"),
+                ("up", "weapons"),
+                ("up", "weapons"),      # top row: no-op
+                ("left", "weapons"),    # first button: no-op
+            ]
+            for key, button_id in expected:
+                await pilot.press(key)
+                assert app.focused.id == button_id, (key, app.focused.id)
+
+            await pilot.press("right", "enter")
+            await pilot.pause()
+            assert app.screen.__class__.__name__ == "SignOutScreen"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Grid, Vertical
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Static
@@ -11,7 +12,13 @@ from arms import db
 
 
 class DashboardScreen(Screen):
-    BINDINGS = [("q", "logout", "Log out")]
+    BINDINGS = [
+        ("q", "logout", "Log out"),
+        Binding("up", "move_focus(0, -1)", show=False),
+        Binding("down", "move_focus(0, 1)", show=False),
+        Binding("left", "move_focus(-1, 0)", show=False),
+        Binding("right", "move_focus(1, 0)", show=False),
+    ]
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -35,6 +42,34 @@ class DashboardScreen(Screen):
 
     def on_mount(self) -> None:
         self._refresh_summary()
+        self.query_one(".menu-grid Button", Button).focus()
+
+    def action_move_focus(self, dx: int, dy: int) -> None:
+        """Arrow-key navigation over the menu grid.
+
+        Left/right step through the buttons in reading order (wrapping onto
+        the next/previous row); up/down jump a whole row. The column count is
+        read from the grid's own `grid-size` style so it stays in sync with
+        app.tcss.
+        """
+        grid = self.query_one(".menu-grid", Grid)
+        buttons = list(grid.query(Button))
+        if not buttons:
+            return
+        focused = self.focused
+        if focused not in buttons:
+            buttons[0].focus()
+            return
+        columns = grid.styles.grid_size_columns or 1
+        index = buttons.index(focused)
+        target = index + dx + dy * columns
+        if dy and target >= len(buttons):
+            # Moving down into a short last row: land on its last button
+            # rather than doing nothing, unless we're already on the last row.
+            if index // columns < (len(buttons) - 1) // columns:
+                target = len(buttons) - 1
+        if 0 <= target < len(buttons):
+            buttons[target].focus()
 
     def _refresh_summary(self) -> None:
         conn = self.app.conn
