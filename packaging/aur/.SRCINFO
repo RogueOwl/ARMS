@@ -1,6 +1,6 @@
 pkgbase = arms-tui
 	pkgdesc = Arms Room Management System - terminal UI for tracking arms room equipment
-	pkgver = 0.11.0
+	pkgver = 0.12.0
 	pkgrel = 1
 	url = https://github.com/RogueOwl/ARMS
 	arch = any
@@ -13,7 +13,7 @@ pkgbase = arms-tui
 	depends = python
 	depends = python-textual
 	optdepends = cups: print the MAL directly to a printer
-	source = arms-tui-0.11.0.tar.gz::https://github.com/RogueOwl/ARMS/archive/refs/tags/v0.11.0.tar.gz
-	sha256sums = 748fc8ff4108a52bf698cdccc99b8c2d15a45f2bd015802d7d2de325ae9b48c0
+	source = arms-tui-0.12.0.tar.gz::https://github.com/RogueOwl/ARMS/archive/refs/tags/v0.12.0.tar.gz
+	sha256sums = 9c8b697e58a38d81d294851d78bd5860e6b2adf193a8e026e10a5c4106eae4fe
 
 pkgname = arms-tui
