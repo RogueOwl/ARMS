@@ -15,6 +15,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
 from arms import da2062, db
+from arms.screens.personnel import format_personnel_display
 from arms.screens.print_modal import PrintModal
 from arms.screens.weapons import STATUS_LABELS
 from arms.selectable import CheckableDataTable
@@ -175,7 +176,7 @@ class HandReceiptsScreen(Screen):
         yield Header()
         with VerticalScroll(classes="panel"):
             yield Static(id="summary", classes="stats")
-            yield FilterInput("receipt_weapons", "Filter by stock #, serial, nomenclature, or optic...")
+            yield FilterInput("receipt_weapons", "Filter by stock #, serial, nomenclature, name, or optic...")
             yield CheckableDataTable(id="receipt_weapons", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Select All", id="select_all")
@@ -201,7 +202,7 @@ class HandReceiptsScreen(Screen):
 
     def on_mount(self) -> None:
         weapons = self.query_one("#receipt_weapons", CheckableDataTable)
-        weapons.add_columns("Sel", "Stock #", "Serial", "Nomenclature", "Optic", "Status")
+        weapons.add_columns("Sel", "Stock #", "Serial", "Nomenclature", "Assigned To", "Optic", "Status")
         self.query_one("#extra_items", DataTable).add_columns("Sel", "Item", "QTY", "UI", "Material #")
         optics: dict[int, list[str]] = {}
         for optic in db.list_optics(self.app.conn):
@@ -209,13 +210,20 @@ class HandReceiptsScreen(Screen):
                 f"{optic['optic_type']} {optic['serial_number']}"
             )
         rows = []
-        for w in db.list_weapons(self.app.conn):
+        for w in db.list_weapons_with_mal(self.app.conn):
+            assigned_to = (
+                format_personnel_display(
+                    w["personnel_name"], w["personnel_rank"] or "", w["personnel_section"] or ""
+                )
+                if w["assigned_personnel_id"]
+                else ""
+            )
             optic = ", ".join(optics.get(w["id"], []))
             cells = (
-                "", w["stock_number"], w["serial_number"], w["nomenclature"], optic,
+                "", w["stock_number"], w["serial_number"], w["nomenclature"], assigned_to, optic,
                 STATUS_LABELS.get(w["status"], w["status"]),
             )  # fmt: skip
-            rows.append((cells, str(w["id"]), " ".join(cells[:5])))
+            rows.append((cells, str(w["id"]), " ".join(cells[:6])))
         weapons.load_rows(rows)
         self._reload_items()
         self._update_summary()

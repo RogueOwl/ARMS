@@ -183,7 +183,8 @@ point every login at the same database file so history stays consistent.
   Debian/Fedora or `cups` on Arch) and offers whichever printers are set
   up there; saving a PDF needs nothing extra.
 - **DA 2062s** - prints hand receipts (DA Form 2062) in batches, one per
-  weapon. Tick the weapons, set what goes in the FROM box, and add any
+  weapon. The list shows who each weapon is assigned to on the MAL, and can
+  be filtered by name or section. Tick the weapons, set what goes in the FROM box, and add any
   additional items, such as a sling, bipod, or magazines, each with its own
   quantity and UI. Each form lists the weapon, its serial and stock number, then its optic
   and serial if one is assigned, then the ticked additional items. FROM and

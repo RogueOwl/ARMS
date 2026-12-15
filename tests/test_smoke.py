@@ -2126,6 +2126,12 @@ async def _run_hand_receipts(cups: Path):
             extras = screen.query_one("#extra_items", DataTable)
             await _press(app, pilot, "print_receipts")
             assert "at least one weapon" in error()
+            # Who each weapon is assigned to on the MAL, also filterable.
+            assert [table.get_row_at(i)[4] for i in range(3)] == ["", "", "SGT Smith (HQ)"]
+            table.set_filter("smith")
+            assert [table.get_row_at(i)[1] for i in range(table.row_count)] == ["R2"]
+            table.set_filter("")
+            table.move_cursor(row=0)
 
             # Ticks: Space toggles and stays while moving, filtering and
             # sorting; a filter limits Select All but keeps hidden ticks.
