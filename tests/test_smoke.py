@@ -2087,6 +2087,8 @@ def test_hand_receipts():
 
 async def _run_hand_receipts(cups: Path):
     """Batch DA 2062s, one per ticked weapon, on an 80x24 terminal."""
+    from textual.widgets import Switch
+
     with tempfile.TemporaryDirectory() as tmp:
         app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
         conn = app.conn
@@ -2213,9 +2215,21 @@ async def _run_hand_receipts(cups: Path):
             assert (cups / "args").read_text() == "-d Arms_Room -t DA Form 2062 -o sides=one-sided\n"
             assert (cups / "job.pdf").read_bytes() == data
 
-            # FROM and the items are remembered.
+            # With the switch off, TO is left blank.
+            assert screen.query_one("#fill_to", Switch).value is True
+            screen.query_one("#fill_to", Switch).focus()
+            await pilot.press("space")
+            await _press(app, pilot, "print_receipts")
+            await app.workers.wait_for_complete()
+            app.screen.query_one("#pdf_path", Input).value = str(Path(tmp) / "blank_to")
+            await _press(app, pilot, "save_pdf")
+            data = (Path(tmp) / "blank_to.pdf").read_bytes()
+            assert b"SN-R2" in data and b"Smith" not in data
+
+            # FROM, the switch and the items are remembered.
             await _press(app, pilot, "back")
             await _press(app, pilot, "hand_receipts")
+            assert app.screen.query_one("#fill_to", Switch).value is False
             assert app.screen.query_one("#issued_from", Input).value == "HHC Arms Room"
             extras = app.screen.query_one("#extra_items", DataTable)
             assert [extras.get_row_at(i)[0] for i in range(3)] == ["*", "", "*"]

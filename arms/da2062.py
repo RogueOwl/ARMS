@@ -67,9 +67,9 @@ class Receipt:
     issued_to: str = ""  # blank is left to write in
 
 
-def hand_receipts(conn, weapon_ids: set[int]) -> list[Receipt]:
+def hand_receipts(conn, weapon_ids: set[int], fill_to: bool = True) -> list[Receipt]:
     """One receipt per weapon, in stock number order, made out to whoever the
-    weapon is assigned to on the MAL. Its items are the weapon, then any optic
+    weapon is assigned to on the MAL (unless fill_to is off). Its items are the weapon, then any optic
     assigned to it, then the included additional items."""
     numbers = db.get_material_numbers(conn)
     extras = [
@@ -87,7 +87,7 @@ def hand_receipts(conn, weapon_ids: set[int]) -> list[Receipt]:
         return Item(description, numbers.get(db.item_type_key(name), ""))
 
     def assigned_to(weapon) -> str:
-        if not weapon["assigned_personnel_id"]:
+        if not fill_to or not weapon["assigned_personnel_id"]:
             return ""
         return format_personnel_display(
             weapon["personnel_name"], weapon["personnel_rank"] or "", weapon["personnel_section"] or ""

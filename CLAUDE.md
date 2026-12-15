@@ -112,12 +112,12 @@ Saving never overwrites an existing file (`open("xb")`). Any test that prints mu
 
 ## Hand receipts (DA Form 2062)
 
-`HandReceiptsScreen` (`arms/screens/hand_receipts.py`, "DA 2062s" on the Dashboard) prints a batch of DA 2062s, one per ticked weapon. `arms/da2062.py` gathers the items (`hand_receipts()`) and draws the form (`build_pdf()`). By request: TO is the weapon's MAL assignee, shown as in the screen's "Assigned To" column, or blank to write in by hand if it has none (it isn't taken from sign-outs), line 1 is the weapon with its serial and stock number, its optic follows if it has one, then the additional items; UI defaults to EA and QTY AUTH to 1.
+`HandReceiptsScreen` (`arms/screens/hand_receipts.py`, "DA 2062s" on the Dashboard) prints a batch of DA 2062s, one per ticked weapon. `arms/da2062.py` gathers the items (`hand_receipts()`) and draws the form (`build_pdf()`). By request: TO is the weapon's MAL assignee, shown as in the screen's "Assigned To" column, or blank to write in by hand if it has none (it isn't taken from sign-outs) or the `#fill_to` switch is off (on by default), line 1 is the weapon with its serial and stock number, its optic follows if it has one, then the additional items; UI defaults to EA and QTY AUTH to 1.
 
 The official PDF is XFA-only and encrypted: its one real page just says to install Adobe Reader, so there is nothing to fill or overlay. The form is therefore drawn from scratch with `arms/pdf.py`, using positions and line weights copied from the XFA template of the DEC 2023 edition. It was checked by overlaying it on a pdf.js rendering of the official file (pdf.js supports XFA: `getDocument({enableXfa: true})` plus `XfaLayer`). Do the same if a new edition comes out. The template's font is Arial, which has the same widths as the Helvetica used here.
 
 - Both tables are `CheckableDataTable` (see "Batch multi-select" above).
-- Additional items are in `receipt_items`; `included` stores their ticks. The FROM text is in `settings`, a general name/value table (`db.get_setting`/`set_setting`).
+- Additional items are in `receipt_items`; `included` stores their ticks. The FROM text and the `#fill_to` switch are in `settings`, a general name/value table (`db.get_setting`/`set_setting`).
 - The form's "Material Number" is the NSN, *not* ARMS's `stock_number`, which goes in the weapon's description. NSNs are kept per weapon/optic type in `material_numbers`, keyed by `db.item_type_key()` (ignores case and spacing).
 - Jobs are sent with `sides=one-sided`, so a duplex printer can't put one weapon's form on the back of another's. Each form is numbered "Page 1 of N" on its own.
 - An item too long for its row continues in the next. Nothing is cut off, as with the printed MAL.

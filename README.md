@@ -187,9 +187,10 @@ point every login at the same database file so history stays consistent.
   be filtered by name or section. Tick the weapons, set what goes in the FROM box, and add any
   additional items, such as a sling, bipod, or magazines, each with its own
   quantity and UI. Each form lists the weapon, its serial and stock number, then its optic
-  and serial if one is assigned, then the ticked additional items. FROM and
-  the items are remembered. TO is filled in with the person the weapon is
-  assigned to on the MAL, or left blank to write in if there is none. ARC,
+  and serial if one is assigned, then the ticked additional items. FROM,
+  the items and the TO switch are remembered. TO is filled in with the person the weapon is
+  assigned to on the MAL, or left blank to write in if there is none or the
+  "Fill in TO" switch is off. ARC,
   CIIC and columns A-F are always left blank. **Material Numbers...** optionally sets the NSN for each
   type of weapon and optic. ARMS draws the DEC 2023 edition of the form
   itself, because the Army's PDF only opens in Adobe Reader.

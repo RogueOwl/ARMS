@@ -1,8 +1,8 @@
 """DA 2062 screen: print hand receipts in batches, one per selected weapon.
 
 Each lists the weapon, any optic assigned to it, and the ticked additional
-items. TO is whoever the weapon is assigned to on the MAL, or else left blank to
-be written in when the weapon is issued.
+items. TO is whoever the weapon is assigned to on the MAL. If there is no one, or
+the switch for it is off, TO is left blank to be written in.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static, Switch
 
 from arms import da2062, db
 from arms.screens.personnel import format_personnel_display
@@ -23,6 +23,7 @@ from arms.selectable import CheckableDataTable
 from arms.sortable import FilterInput
 
 _FROM_SETTING = "hand_receipt_from"
+_FILL_TO_SETTING = "hand_receipt_fill_to"  # "off", or anything else (so also unset) for on
 
 
 class PrintHandReceiptsModal(PrintModal):
@@ -188,6 +189,9 @@ class HandReceiptsScreen(Screen):
                 placeholder="FROM box (e.g. HHC Arms Room)",
                 id="issued_from",
             )
+            with Horizontal(classes="field-row"):
+                yield Label("Fill in TO with the assigned person:")
+                yield Switch(db.get_setting(self.app.conn, _FILL_TO_SETTING) != "off", id="fill_to")
             yield Label("Additional items (Space to include or leave out):")
             yield CheckableDataTable(id="extra_items", cursor_type="row")
             with Horizontal(classes="actions"):
@@ -265,6 +269,9 @@ class HandReceiptsScreen(Screen):
         if event.input.id == "issued_from":
             db.set_setting(self.app.conn, _FROM_SETTING, event.value.strip())
 
+    def on_switch_changed(self, event: Switch.Changed) -> None:
+        db.set_setting(self.app.conn, _FILL_TO_SETTING, "on" if event.value else "off")
+
     def _selected_item(self):
         table = self.query_one("#extra_items", DataTable)
         if table.row_count == 0:
@@ -301,7 +308,11 @@ class HandReceiptsScreen(Screen):
             if not weapons.checked:
                 error.update("Select at least one weapon above.")
                 return
-            receipts = da2062.hand_receipts(self.app.conn, {int(key) for key in weapons.checked})
+            receipts = da2062.hand_receipts(
+                self.app.conn,
+                {int(key) for key in weapons.checked},
+                fill_to=self.query_one("#fill_to", Switch).value,
+            )
             issued_from = self.query_one("#issued_from", Input).value.strip()
             self.app.push_screen(PrintHandReceiptsModal(receipts, issued_from))
 
