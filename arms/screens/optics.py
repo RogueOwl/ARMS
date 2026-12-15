@@ -1,4 +1,5 @@
-"""Optics screen: list optics by type/serial, add, edit, delete, assign/unassign to a weapon."""
+"""Optics screen: list optics by type/serial, add, edit, delete, assign/unassign to a weapon,
+view history."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
 from arms import db
+from arms.screens.history import OpticHistoryScreen
 from arms.screens.weapons import ConfirmDeleteModal
 from arms.sortable import FilterInput, SortableDataTable
 
@@ -148,10 +150,11 @@ class OpticsScreen(Screen):
                 yield Button("Add Optic", id="add", variant="primary")
                 yield Button("Edit Selected", id="edit")
                 yield Button("Delete Selected", id="delete", variant="error")
-            # Two rows: six buttons don't fit across an 80-column terminal.
-            with Horizontal(classes="actions"):
+            # Two rows: seven buttons don't fit across an 80-column terminal.
+            with Horizontal(classes="actions compact"):
                 yield Button("Assign to Weapon", id="assign")
                 yield Button("Unassign", id="unassign")
+                yield Button("View History", id="history")
                 yield Button("Back", id="back")
         yield Footer()
 
@@ -203,6 +206,10 @@ class OpticsScreen(Screen):
             optic = self._selected_optic()
             if optic is not None:
                 self.app.push_screen(AssignOpticModal(optic), self._on_modal_result)
+        elif event.button.id == "history":
+            optic = self._selected_optic()
+            if optic is not None:
+                self.app.push_screen(OpticHistoryScreen(optic["id"]))
         elif event.button.id == "unassign":
             optic = self._selected_optic()
             if optic is not None:

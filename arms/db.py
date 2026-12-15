@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS optics (
     optic_type TEXT NOT NULL,
     assigned_item_id INTEGER REFERENCES weapons(id),
     notes TEXT,
+    former_serials TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS signouts (
     condition_out TEXT,
     condition_in TEXT,
     notes TEXT,
+    notes_in TEXT,
     optics TEXT
 );
 
@@ -186,6 +188,16 @@ def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
         # Left NULL ("not recorded") on existing sign-outs: which optic is on
         # the weapon today doesn't say which one went out with it back then.
         conn.execute("ALTER TABLE signouts ADD COLUMN optics TEXT")
+
+    if columns and "notes_in" not in columns:
+        # Signing in used to overwrite the sign-out notes, so a closed
+        # sign-out's notes are the ones from sign-in.
+        conn.execute("ALTER TABLE signouts ADD COLUMN notes_in TEXT")
+        conn.execute("UPDATE signouts SET notes_in = notes, notes = NULL WHERE signed_in_at IS NOT NULL")
+
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(optics)")}
+    if columns and "former_serials" not in columns:
+        conn.execute("ALTER TABLE optics ADD COLUMN former_serials TEXT NOT NULL DEFAULT '[]'")
 
     conn.commit()
 
@@ -473,9 +485,15 @@ def unassign_optic(conn, optic_id: int) -> None:
 
 
 def update_optic(conn, optic_id: int, serial_number: str, optic_type: str, notes: str) -> None:
+    """Remembers the old serial if it changes, since past sign-outs still
+    have the optic under that one (see optic_history)."""
+    optic = get_optic(conn, optic_id)
+    former = json.loads(optic["former_serials"])
+    if serial_number != optic["serial_number"] and optic["serial_number"] not in former:
+        former.append(optic["serial_number"])
     conn.execute(
-        "UPDATE optics SET serial_number = ?, optic_type = ?, notes = ? WHERE id = ?",
-        (serial_number, optic_type, notes, optic_id),
+        "UPDATE optics SET serial_number = ?, optic_type = ?, notes = ?, former_serials = ? WHERE id = ?",
+        (serial_number, optic_type, notes, json.dumps(former), optic_id),
     )
     conn.commit()
 
@@ -547,7 +565,7 @@ def count_overdue_signouts(conn) -> int:
 
 def close_signout(
     conn, signout_id: int, signed_in_by: int, signed_in_at: str,
-    condition_in: str, notes: str,
+    condition_in: str, notes_in: str,
 ) -> int:
     """Always returns the weapon to in_arms_room and returns its item_id -
     sending it onward to maintenance is a separate, explicit step (see
@@ -555,9 +573,9 @@ def close_signout(
     row = conn.execute("SELECT item_id FROM signouts WHERE id = ?", (signout_id,)).fetchone()
     conn.execute(
         """UPDATE signouts
-           SET signed_in_at = ?, signed_in_by = ?, condition_in = ?, notes = ?
+           SET signed_in_at = ?, signed_in_by = ?, condition_in = ?, notes_in = ?
            WHERE id = ?""",
-        (signed_in_at, signed_in_by, condition_in, notes, signout_id),
+        (signed_in_at, signed_in_by, condition_in, notes_in, signout_id),
     )
     set_weapon_status(conn, row["item_id"], "in_arms_room")
     conn.commit()
@@ -586,6 +604,32 @@ def item_history(conn, item_id: int):
         (item_id,),
     ).fetchall()
     return signouts, services
+
+
+def optic_history(conn, optic_id: int):
+    """Every sign-out that recorded this optic, newest first, matched by its
+    serial now or any it had before. A former serial that another optic has
+    now counts as that other optic's."""
+    optic = get_optic(conn, optic_id)
+    serials = {optic["serial_number"]}
+    serials.update(s for s in json.loads(optic["former_serials"]) if get_optic_by_serial(conn, s) is None)
+    rows = conn.execute(
+        """SELECT s.*, w.stock_number, w.serial_number, w.nomenclature,
+                  p.full_name AS personnel_name, p.rank AS personnel_rank, p.section AS personnel_section,
+                  u1.username AS signed_out_by_name, u2.username AS signed_in_by_name
+           FROM signouts s
+           JOIN weapons w ON w.id = s.item_id
+           JOIN personnel p ON p.id = s.personnel_id
+           JOIN users u1 ON u1.id = s.signed_out_by
+           LEFT JOIN users u2 ON u2.id = s.signed_in_by
+           WHERE s.optics IS NOT NULL
+           ORDER BY s.signed_out_at DESC, s.id DESC"""
+    )
+    return [row for row in rows if any(serial in serials for _, serial in json.loads(row["optics"]))]
+
+
+def count_signouts_without_optic_record(conn) -> int:
+    return conn.execute("SELECT COUNT(*) FROM signouts WHERE optics IS NULL").fetchone()[0]
 
 
 # -- service records -------------------------------------------------------------

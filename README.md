@@ -138,7 +138,10 @@ point every login at the same database file so history stays consistent.
   currently assigned optic(s) show up on the Weapons screen and in its
   History. Each sign-out also records the optic that went out with the
   weapon, so Sign In can remind you to check for it, and History still shows
-  it if the optic is later moved to another weapon or deleted.
+  it if the optic is later moved to another weapon or deleted. **View
+  History** on the Optics screen lists every sign-out an optic went on: the
+  weapon, who had it, and when. Correcting an optic's serial keeps its
+  history.
 - **Personnel** - the roster of people who can sign equipment out (name,
   rank, section). Independent from armorer login accounts. If someone's
   not in the roster yet (e.g. signing out a few dozen weapons before it's
@@ -153,7 +156,7 @@ point every login at the same database file so history stays consistent.
 - **Armorers** - the people operating ARMS itself. Every sign-out, sign-in,
   and service record is attributed to the logged-in armorer.
 - **Sign Out / Sign In** - signing a weapon out to a person and back in,
-  with condition notes at each end. Signing in can optionally route the
+  with the condition and notes kept separately for each end. Signing in can optionally route the
   weapon straight into maintenance - check the box and describe the
   issue, and a real service record is opened for it, same as sending it
   to maintenance from the Maintenance screen, so it shows up there

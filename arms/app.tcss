@@ -101,6 +101,11 @@ Input.filter {
     margin-right: 1;
 }
 
+/* Four buttons across an 80-column terminal. */
+.compact Button {
+    min-width: 8;
+}
+
 /* Form with many fields: no gaps, so the buttons still fit on an 80x24 terminal. */
 .tight {
     max-height: 100%;

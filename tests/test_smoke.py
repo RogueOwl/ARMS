@@ -2299,3 +2299,124 @@ async def _run_signouts_record_optics():
             await _press(app, pilot, "history")
             history = app.screen.query_one("#signout_history", DataTable)
             assert "ACOG [4x] A-2" in str(history._get_row_renderables(0).cells[1])
+
+
+def test_optic_history_screen():
+    with _redirected_banner_path():
+        asyncio.run(_run_optic_history_screen())
+
+
+async def _run_optic_history_screen():
+    """An optic's history follows it across weapons and serial corrections."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        # A 0.15.0 database, from before former serials were kept.
+        old = _db.connect(db_path)
+        old.execute("ALTER TABLE optics DROP COLUMN former_serials")
+        old.execute("INSERT INTO optics (serial_number, optic_type) VALUES ('A-l', 'ACOG [4x]')")
+        old.commit()
+        old.close()
+
+        app = ArmsApp(db_path=db_path)
+        conn = app.conn
+        user_id = _db.get_user_by_username(conn, _add_user(conn))["id"]
+        optic = _db.get_optic_by_serial(conn, "A-l")["id"]
+        other = _db.create_optic(conn, "B-1", "M68")
+        weapons = [_db.create_weapon(conn, f"R{n}", f"SN-{n}", "M4 Carbine") for n in (1, 2, 3)]
+        people = [_db.create_personnel(conn, name, "SGT", "") for name in ("Smith", "Jones")]
+
+        def sign_out(weapon, person, day):
+            return _db.open_signout(conn, weapon, person, user_id, day, None, "", "")
+
+        _db.assign_optic(conn, optic, weapons[0])
+        _db.close_signout(conn, sign_out(weapons[0], people[0], "2026-01-01"), user_id, "2026-01-02", "", "lens [scratched]")
+        _db.update_optic(conn, optic, "A-1", "ACOG [4x]", "")  # typo fixed
+        _db.assign_optic(conn, optic, weapons[1])
+        sign_out(weapons[1], people[1], "2026-02-01")
+        _db.assign_optic(conn, other, weapons[2])
+        unrecorded = sign_out(weapons[2], people[0], "2026-03-01")
+
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user(conn, user_id))
+            await pilot.pause()
+            await _press(app, pilot, "optics")
+            # The second button row has to fit across 80 columns.
+            panel = app.screen.query_one(".panel")
+            for button in app.screen.query(".actions Button"):
+                assert button.region.right <= panel.content_region.right, button.id
+
+            await _press(app, pilot, "history")
+            table = app.screen.query_one("#optic_history", DataTable)
+            rows = [[str(c).strip() for c in table._get_row_renderables(i).cells] for i in range(table.row_count)]
+            assert [r[:5] for r in rows] == [
+                ["R2", "SN-2", "SGT Jones", "2026-02-01", "-"],
+                ["R1", "SN-1", "SGT Smith", "2026-01-01", "2026-01-02"],
+            ]
+            assert rows[1][8:] == ["", "lens [scratched]"]
+            assert "ACOG [4x] (Serial A-1)" in str(app.screen.query_one("#title").render())
+            assert "R2 M4 Carbine (SN-2)" in str(app.screen.query_one("#assigned").render())
+            assert not app.screen.query_one("#unrecorded").display
+            await _press(app, pilot, "back")
+
+            # Sign-outs with nothing recorded are counted, not silently left out.
+            conn.execute("UPDATE signouts SET optics = NULL WHERE id = ?", (unrecorded,))
+            app.screen.query_one("#optics_table", DataTable).move_cursor(row=1)
+            await _press(app, pilot, "history")
+            assert app.screen.query_one("#optic_history", DataTable).row_count == 0
+            note = app.screen.query_one("#unrecorded")
+            assert note.display and "1 older" in str(note.render())
+            assert "now: R3" in str(app.screen.query_one("#assigned").render())
+
+        # Once another optic has the old serial, its sign-outs are that optic's.
+        reused = _db.create_optic(conn, "A-l", "ACOG")
+        assert [r["serial_number"] for r in _db.optic_history(conn, reused)] == ["SN-1"]
+        assert [r["serial_number"] for r in _db.optic_history(conn, optic)] == ["SN-2"]
+
+
+def test_signout_and_signin_notes_are_both_kept():
+    with _redirected_banner_path():
+        asyncio.run(_run_signout_and_signin_notes_are_both_kept())
+
+
+async def _run_signout_and_signin_notes_are_both_kept():
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        # From when signing in overwrote the sign-out notes: one closed
+        # sign-out (its notes are from sign-in) and one still open.
+        old = _db.connect(db_path)
+        user_id = _db.get_user_by_username(old, _add_user(old))["id"]
+        person = _db.create_personnel(old, "Smith", "SGT", "")
+        weapon = _db.create_weapon(old, "R1", "SN-1", "M4 Carbine")
+        _db.close_signout(
+            old, _db.open_signout(old, weapon, person, user_id, "2026-01-01", None, "", "from sign-in"),
+            user_id, "2026-01-02", "", "",
+        )
+        _db.open_signout(old, weapon, person, user_id, "2026-02-01", None, "", "two [mags]")
+        old.execute("ALTER TABLE signouts DROP COLUMN notes_in")
+        old.commit()
+        old.close()
+        _db.connect(db_path).close()  # migrates; opening again must change nothing
+
+        app = ArmsApp(db_path=db_path)
+        async with app.run_test(size=(120, 50)) as pilot:
+            app.login(_db.get_user(app.conn, user_id))
+            await pilot.pause()
+
+            async def history_notes():
+                await _press(app, pilot, "weapons")
+                await _press(app, pilot, "history")
+                table = app.screen.query_one("#signout_history", DataTable)
+                notes = [
+                    [str(c).strip() for c in table._get_row_renderables(i).cells[8:]]
+                    for i in range(table.row_count)
+                ]
+                await _press(app, pilot, "back")
+                await _press(app, pilot, "back")
+                return notes
+
+            assert await history_notes() == [["two [mags]", ""], ["", "from sign-in"]]
+            await _press(app, pilot, "signin")
+            app.screen.query_one("#notes", Input).value = "one mag short"
+            await _press(app, pilot, "signin")
+            await _press(app, pilot, "back")
+            assert await history_notes() == [["two [mags]", "one mag short"], ["", "from sign-in"]]
