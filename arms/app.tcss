@@ -31,8 +31,8 @@ Screen {
     height: 1;
 }
 
-/* Print-system messages can run longer than one line. */
-#print_error {
+/* Print-system and backup messages can run longer than one line. */
+#print_error, #backup_error {
     width: 100%;
     height: auto;
     min-height: 1;

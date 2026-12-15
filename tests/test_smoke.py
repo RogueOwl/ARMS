@@ -190,7 +190,7 @@ async def _run_smoke():
             assert so_table.row_count == 1, f"expected 1 open signout, got {so_table.row_count}"
             assert str(so_table.get_cell_at((0, 1))) == "R005", \
                 "sign-in list should show stock number, not the internal id"
-            assert str(so_table.get_cell_at((0, 4))) == "SGT Smith (1st Platoon)", \
+            assert str(so_table.get_cell_at((0, 5))) == "SGT Smith (1st Platoon)", \
                 "sign-in list should show 'Rank Name (Section)', not just the name"
             signed_in_at_input = app.screen.query_one("#signed_in_at", Input)
             assert signed_in_at_input.value, "signed_in_at should be pre-filled with the current date"
@@ -1429,12 +1429,13 @@ async def _run_dashboard_arrow_key_navigation():
                 ("down", "mal"),
                 ("right", "personnel"),
                 ("right", "armorers"),
-                ("down", "logout"),     # short last row: lands on its last button
+                ("down", "logout"),
                 ("down", "logout"),     # already on last row: no-op
-                ("left", "printers"),
-                ("up", "mal"),
-                ("up", "signout"),
-                ("up", "signout"),      # top row: no-op
+                ("left", "backups"),
+                ("up", "personnel"),
+                ("up", "signin"),
+                ("up", "signin"),       # top row: no-op
+                ("left", "signout"),
                 ("left", "weapons"),
                 ("left", "weapons"),    # first button: no-op
             ]
@@ -1923,3 +1924,146 @@ def _add_user(conn) -> str:
     salt, password_hash = _auth.hash_password("secretpass")
     _db.create_user(conn, "alice", password_hash, salt, is_admin=True)
     return "alice"
+
+
+def test_overdue_signouts():
+    with _redirected_banner_path():
+        asyncio.run(_run_overdue_signouts())
+
+
+async def _run_overdue_signouts():
+    """The expected return must be a date, and late sign-outs show up on the
+    Dashboard and Sign In screens."""
+    from datetime import date, timedelta
+
+    today = date.today()
+    yesterday = (today - timedelta(days=1)).isoformat()
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+        conn = app.conn
+        for n in range(1, 5):
+            _db.create_weapon(conn, f"R{n}", f"SN-{n}", "M4 Carbine")
+        person = _db.create_personnel(conn, "Smith", "SGT", "")
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(conn, _add_user(conn)))
+            user_id = app.current_user["id"]
+            await pilot.pause()
+            dashboard = app.screen
+            summary = dashboard.query_one("#summary", Static)
+            assert "Overdue" not in str(summary.render())
+
+            # Bad dates are refused, without creating the typed person.
+            await _press(app, pilot, "signout")
+            due = app.screen.query_one("#expected_return", Input)
+            for text, message in (("friday", "must be a date"), (yesterday, "before the sign-out")):
+                app.screen.query_one("#new_personnel", Input).value = "CPT Jones"
+                due.value = text
+                await _press(app, pilot, "signout")
+                assert message in str(app.screen.query_one("#error", Label).render())
+            assert len(_db.list_personnel(conn)) == 1
+            assert not _db.list_open_signouts(conn)
+            due.value = f"{today.year}-{today.month}-{today.day}"  # no leading zeros
+            await _press(app, pilot, "signout")
+            assert _db.list_open_signouts(conn)[0]["expected_return_at"] == today.isoformat()
+            await _press(app, pilot, "back")
+
+            # Only R2 is late: R1 is due today, R3 has older free text, R4 no date.
+            for serial, expected in (("SN-2", yesterday), ("SN-3", "[b]Friday"), ("SN-4", None)):
+                weapon = _db.get_weapon_by_serial(conn, serial)
+                _db.open_signout(conn, weapon["id"], person, user_id, "2026-01-01", expected, "", "")
+            dashboard._refresh_summary()
+            await pilot.pause()
+            assert "Overdue sign-outs: 1" in str(summary.render())
+            for button in dashboard.query(Button):
+                assert dashboard.query_one(".panel").content_region.contains_region(button.region)
+
+            await _press(app, pilot, "signin")
+            table = app.screen.query_one("#signouts_table", DataTable)
+            cells = [str(c) for c in table._get_row_renderables(2).cells]
+            assert "[b]Friday" in cells
+            assert [table.get_row_at(i)[3] for i in (0, 1, 3)] == [
+                today.isoformat(), f"{yesterday} OVERDUE", "",
+            ]  # fmt: skip
+            table.set_filter("overdue")
+            assert [table.get_row_at(i)[2] for i in range(table.row_count)] == ["SN-2"]
+
+
+def test_backups():
+    with _redirected_banner_path():
+        asyncio.run(_run_backups())
+
+
+async def _run_backups():
+    import sqlite3
+    from datetime import date
+
+    from arms import backup
+
+    def serials(path):
+        conn = sqlite3.connect(path)
+        try:
+            return [row[0] for row in conn.execute("SELECT serial_number FROM weapons")]
+        finally:
+            conn.close()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        folder = Path(tmp) / "backups"
+        today = folder / f"arms-auto-{date.today()}.db"
+
+        # An older database is copied before connect() upgrades it.
+        old = sqlite3.connect(db_path)
+        old.execute(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, serial_number TEXT, nomenclature TEXT, "
+            "status TEXT NOT NULL DEFAULT 'in_arms_room', notes TEXT, created_at TEXT)"
+        )
+        old.commit()
+        old.close()
+        app = ArmsApp(db_path=db_path)
+        copy = sqlite3.connect(today)
+        assert [r[0] for r in copy.execute("SELECT name FROM sqlite_master")] == ["items"]
+        copy.close()
+        assert today.stat().st_mode & 0o077 == 0, "backups should be private to their owner"
+
+        # Old automatic backups are pruned; manual ones and other files aren't.
+        today.unlink()
+        for day in range(1, 21):
+            (folder / f"arms-auto-2020-01-{day:02}.db").write_bytes(b"x")
+        manual = folder / "arms-2020-01-01-120000.db"
+        manual.write_bytes(b"x")
+        _db.create_weapon(app.conn, "R1", "SN-1", "M4 Carbine")
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            assert serials(today) == ["SN-1"], "login should make the missing backup"
+            automatic = sorted(p.name for p in folder.glob("arms-auto-*"))
+            assert len(automatic) == backup.AUTO_KEEP
+            assert automatic[0] == "arms-auto-2020-01-08.db" and automatic[-1] == today.name
+            assert manual.exists()
+
+            # Manual backups: twice in a row keeps both; a missing folder is refused.
+            await _press(app, pilot, "backups")
+            table = app.screen.query_one("#backups_table", DataTable)
+            before = table.row_count
+            await _press(app, pilot, "backup_now")
+            await _press(app, pilot, "backup_now")
+            assert table.row_count == before + 2
+            missing = Path(tmp) / "usb"
+            app.screen.query_one("#folder", Input).value = str(missing)
+            await _press(app, pilot, "backup_now")
+            assert "is it mounted" in str(app.screen.query_one("#backup_error", Label).render())
+            assert not missing.exists()
+            missing.mkdir()
+            await _press(app, pilot, "backup_now")
+            assert [serials(p) for p in missing.iterdir()] == [["SN-1"]]
+            assert not list(folder.glob(".arms-backup-*")), "temporary files left behind"
+
+            # A failed automatic backup warns but doesn't block logging in.
+            for path in folder.iterdir():
+                path.unlink()
+            folder.rmdir()
+            folder.write_text("in the way")
+            app.login(_db.get_user_by_username(app.conn, "alice"))
+            await pilot.pause()
+            assert type(app.screen).__name__ == "DashboardScreen"
+            assert any("Could not back up" in n.message for n in app._notifications)

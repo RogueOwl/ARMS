@@ -8,7 +8,7 @@ from pathlib import Path
 
 from textual.app import App
 
-from arms import db
+from arms import backup, db
 from arms.screens.bootstrap import BootstrapScreen
 from arms.screens.dashboard import DashboardScreen
 from arms.screens.login import LoginScreen
@@ -22,6 +22,13 @@ class ArmsApp(App):
 
     def __init__(self, db_path: Path | str = db.DEFAULT_DB_PATH):
         super().__init__()
+        self.db_path = Path(db_path).absolute()
+        # Before connecting, because connect() may upgrade the schema. If it
+        # fails, login() tries again and can tell the user.
+        try:
+            backup.auto_backup(self.db_path)
+        except backup.BackupError:
+            pass
         self.conn = db.connect(db_path)
         self.current_user: dict | None = None
 
@@ -34,6 +41,13 @@ class ArmsApp(App):
     def login(self, user_row) -> None:
         self.current_user = dict(user_row)
         self.switch_screen(DashboardScreen())
+        # Also here, since ARMS may be left running for days.
+        try:
+            backup.auto_backup(self.db_path)
+        except backup.BackupError as exc:
+            self.notify(
+                str(exc), title="No automatic backup today", severity="warning", timeout=15, markup=False
+            )
 
     def logout(self) -> None:
         self.current_user = None

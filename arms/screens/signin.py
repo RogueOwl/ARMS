@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rich.markup import escape
+
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
@@ -21,7 +23,7 @@ class SignInScreen(Screen):
         with VerticalScroll(classes="panel"):
             yield Static(
                 "Select a signed-out weapon below (Shift+Up/Down or Shift+PageUp/PageDown "
-                "to select several), then record its return.",
+                "to select several), then record its return. Type 'overdue' to list only late ones.",
                 classes="stats",
             )
             yield FilterInput("signouts_table", "Filter by stock #, serial, or personnel name...")
@@ -45,7 +47,7 @@ class SignInScreen(Screen):
 
     def on_mount(self) -> None:
         table = self.query_one("#signouts_table", SelectableDataTable)
-        table.add_columns("Sel", "Stock #", "Serial", "Nomenclature", "Personnel", "Signed Out At")
+        table.add_columns("Sel", "Stock #", "Serial", "Due", "Nomenclature", "Personnel", "Signed Out At")
         self.query_one("#signed_in_at", Input).value = db.now_str()
         # Hidden (not just disabled) until "Send to maintenance" is checked -
         # it's only ever relevant then, and the form is tall enough already
@@ -66,11 +68,15 @@ class SignInScreen(Screen):
             personnel_display = format_personnel_display(
                 s["personnel_name"], s["personnel_rank"] or "", s["personnel_section"] or ""
             )
+            # escape(): older sign-outs may have free text here, not a date.
+            due = escape(s["expected_return_at"] or "")
+            if db.is_overdue(s["expected_return_at"]):
+                due += " OVERDUE"
             cells = (
-                "", s["stock_number"], s["serial_number"], s["nomenclature"],
+                "", s["stock_number"], s["serial_number"], due, s["nomenclature"],
                 personnel_display, s["signed_out_at"],
             )
-            search = " ".join((s["stock_number"], s["serial_number"], s["nomenclature"], personnel_display))
+            search = " ".join((s["stock_number"], s["serial_number"], s["nomenclature"], personnel_display, due))
             rows.append((cells, str(s["id"]), search))
         table.load_rows(rows)
         table.reset_selection(0)

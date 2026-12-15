@@ -124,6 +124,14 @@ Saving never overwrites an existing file (`open("xb")`). Any test that prints mu
 
 `_fake_cups()` has to stub *every* CUPS command `printing.py` uses. Anything missing falls through to the real one and could reconfigure the developer's printers. To check changes against real CUPS, use a `debian:stable` container with `cups`, `cups-ipp-utils` (its `ippeveprinter` simulates a driverless printer) and `avahi-daemon`, never the host.
 
+## Overdue sign-outs
+
+`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu exactly fills an 80x24 terminal. The menu grid is also full (3 rows of 4), so another button needs a layout change.
+
+## Backups
+
+`arms/backup.py` copies the database with SQLite's backup API into a temporary file, runs an integrity check, then renames it. `ArmsApp.__init__` calls `auto_backup()` *before* `db.connect()`, so the day's copy predates any schema migration. Keep that order. `login()` calls it again for sessions left running for days, and is where a failure is reported; a failed backup never blocks startup or login. Pruning only touches names matching `arms-auto-YYYY-MM-DD.db`, never manual backups. `manual_backup()` refuses a folder that doesn't exist instead of creating it, since that's usually an unmounted USB drive. There is no restore in the app; the README has the steps.
+
 ## Auth
 
 Password hashing (`arms/auth.py`) is PBKDF2-HMAC-SHA256 via stdlib `hashlib`/`secrets`/`hmac` only — no third-party crypto dependency. `hash_password` returns `(salt, hash)`; `verify_password` uses `hmac.compare_digest`. Follow this pattern (stdlib-only) if you touch auth.

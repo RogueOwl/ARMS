@@ -35,6 +35,7 @@ class DashboardScreen(Screen):
                 yield Button("Armorers", id="armorers")
                 yield Button("Branding", id="branding")
                 yield Button("Printers", id="printers")
+                yield Button("Backups", id="backups")
                 yield Button("Log Out", id="logout", variant="error")
         yield Footer()
 
@@ -79,8 +80,11 @@ class DashboardScreen(Screen):
         in_maint = len(db.list_weapons(conn, status="in_maintenance"))
         total = in_room + signed_out + in_maint
         user = self.app.current_user["username"] if self.app.current_user else "?"
+        count = db.count_overdue_signouts(conn)
+        # On the first line, not one of its own: the menu just fits 80x24.
+        overdue = f"  |  [b $error]Overdue sign-outs: {count}[/]" if count else ""
         self.query_one("#summary", Static).update(
-            f"Logged in as [b]{user}[/b]\n"
+            f"Logged in as [b]{user}[/b]{overdue}\n"
             f"Total weapons: {total}  |  In arms room: {in_room}  |  "
             f"Signed out: {signed_out}  |  In maintenance: {in_maint}"
         )
@@ -92,6 +96,7 @@ class DashboardScreen(Screen):
             return
 
         from arms.screens.armorers import ArmorersScreen
+        from arms.screens.backups import BackupsScreen
         from arms.screens.branding import BrandingScreen
         from arms.screens.mal import MALScreen
         from arms.screens.maintenance import MaintenanceScreen
@@ -113,6 +118,7 @@ class DashboardScreen(Screen):
             "armorers": ArmorersScreen,
             "branding": BrandingScreen,
             "printers": PrintersScreen,
+            "backups": BackupsScreen,
         }
         screen_cls = screens.get(button_id)
         if screen_cls is not None:

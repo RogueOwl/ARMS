@@ -30,7 +30,7 @@ class SignOutScreen(Screen):
                 # until there's at least one match (small-terminal room).
                 yield OptionList(id="personnel_suggestions")
                 yield Input(placeholder="Signed out on (YYYY-MM-DD)", id="signed_out_at")
-                yield Input(placeholder="Expected return (optional, e.g. 2026-12-19)", id="expected_return")
+                yield Input(placeholder="Expected return (optional, YYYY-MM-DD)", id="expected_return")
                 yield Input(placeholder="Condition at sign-out (e.g. serviceable)", id="condition_out")
                 yield Input(placeholder="Notes (optional)", id="notes")
                 yield Label("", id="error", classes="error")
@@ -230,7 +230,18 @@ class SignOutScreen(Screen):
             error.update("Select a weapon to sign out.")
             return
 
-        # Validate weapon selection before creating anything - otherwise a
+        signed_out_at = self.query_one("#signed_out_at", Input).value.strip() or db.now_str()
+        expected_return = self.query_one("#expected_return", Input).value.strip() or None
+        if expected_return is not None:
+            expected_return = db.parse_date(expected_return)
+            if expected_return is None:
+                error.update("Expected return must be a date, like 2026-12-19.")
+                return
+            if expected_return < (db.parse_date(signed_out_at) or ""):
+                error.update("Expected return is before the sign-out date.")
+                return
+
+        # Validate all of the above before creating anything - otherwise a
         # sign-out that fails this check would still leave behind a newly
         # created personnel record with no sign-out to show for it.
         new_personnel_text = self.query_one("#new_personnel", Input).value.strip()
@@ -248,8 +259,6 @@ class SignOutScreen(Screen):
                 return
             personnel_id = select.value
 
-        signed_out_at = self.query_one("#signed_out_at", Input).value.strip() or db.now_str()
-        expected_return = self.query_one("#expected_return", Input).value.strip() or None
         condition_out = self.query_one("#condition_out", Input).value.strip()
         notes = self.query_one("#notes", Input).value.strip()
 

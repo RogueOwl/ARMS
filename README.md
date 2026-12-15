@@ -94,8 +94,23 @@ file for you.
 ## Data
 
 ARMS stores everything in a single SQLite database file at
-`~/.local/share/arms/arms.db` by default. Back it up by copying that file
-(the app does not need to be stopped first; SQLite handles this safely).
+`~/.local/share/arms/arms.db` by default.
+
+It's backed up automatically once a day, when ARMS starts or someone logs in,
+to a `backups` folder next to the database. The last 14 automatic backups are
+kept. Those are on the same disk, so also use **Backups** on the Dashboard to
+copy the database to a USB drive or another mounted folder now and then.
+Manual backups are never deleted automatically. Backups hold everything in
+ARMS, including the roster and password hashes, so store them accordingly.
+
+To restore one, quit ARMS everywhere, move `arms.db` aside (along with
+`arms.db-journal`, if there is one), and copy the backup into its place:
+
+```bash
+cd ~/.local/share/arms
+mv arms.db arms.db.old
+cp backups/arms-auto-2026-12-15.db arms.db
+```
 
 To use a different database path (e.g. a shared location for multiple
 armorers), pass `--db-path /path/to/arms.db` or set `ARMS_DB_PATH`.
@@ -141,7 +156,9 @@ point every login at the same database file so history stays consistent.
   issue, and a real service record is opened for it, same as sending it
   to maintenance from the Maintenance screen, so it shows up there
   correctly. The sign-out/sign-in date is pre-filled with today but
-  editable, for back-dating entries.
+  editable, for back-dating entries. If you enter an expected return date,
+  the Sign In screen shows it and marks the weapon `OVERDUE` once that day
+  has passed, and the Dashboard shows how many are overdue.
 - **Maintenance** - open/close service records against a weapon, with a
   description, who performed the work, and resolution notes. The
   opened/closed dates are likewise pre-filled but editable. Both lists -
@@ -182,10 +199,11 @@ The codebase is organized as:
 - `arms/db.py` - SQLite schema and all data access
 - `arms/auth.py` - password hashing for armorer accounts
 - `arms/branding.py` - the login/bootstrap ASCII art banner
+- `arms/backup.py` - automatic and manual database backups
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
 - `arms/printing.py` - printing and printer setup through CUPS
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
   signout, signin, maintenance, optics, personnel, armorers, branding,
-  printers, history)
+  printers, backups, history)

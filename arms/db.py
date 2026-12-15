@@ -89,6 +89,22 @@ def now_str() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
+def parse_date(text: str) -> str | None:
+    """A typed date as YYYY-MM-DD, or None if it isn't one."""
+    try:
+        return datetime.strptime(text.strip(), "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        return None
+
+
+def is_overdue(expected_return_at: str | None) -> bool:
+    """Whether an open sign-out's return date has passed; due today is not
+    overdue. Sign-outs from before that field was checked may hold any text
+    ("Friday"), which is never overdue."""
+    due = parse_date(expected_return_at or "")
+    return due is not None and due < now_str()
+
+
 def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
     """Upgrade pre-rename databases in place: borrowers->personnel (unit->section),
     checkouts->signouts (borrower_id->personnel_id, checked_*->signed_*),
@@ -477,6 +493,11 @@ def list_open_signouts(conn):
            WHERE s.signed_in_at IS NULL
            ORDER BY w.stock_number, w.serial_number"""
     ).fetchall()
+
+
+def count_overdue_signouts(conn) -> int:
+    rows = conn.execute("SELECT expected_return_at FROM signouts WHERE signed_in_at IS NULL")
+    return sum(is_overdue(row["expected_return_at"]) for row in rows)
 
 
 def close_signout(
