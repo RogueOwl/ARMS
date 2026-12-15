@@ -107,12 +107,24 @@ Like a sort, a filter rebuild moves rows to new positions. So `MaintenanceScreen
 
 ## Printing the MAL
 
-`MALScreen`'s "Print / PDF..." opens `PrintMALModal`, which either pipes the PDF to a printer or saves it. It always covers every weapon, ignoring the screen's filter and sort. It uses three modules:
+`MALScreen`'s "Print / PDF..." opens `PrintMALModal`, a subclass of `PrintModal` (`arms/screens/print_modal.py`, shared with hand receipts: set the class attributes and define `build_pdf()`), which either pipes the PDF to a printer or saves it. It always covers every weapon, ignoring the screen's filter and sort. It uses three modules:
 - `arms/mal_report.py`: `mal_groups(conn)` does the grouping and ordering, `build_mal_pdf(conn)` the page layout. Weapons are grouped by nomenclature (ignoring case/spacing, so there's no nomenclature column), and both groups and stock numbers use a natural sort (`R2` before `R10`, `M4` before `M17`), unlike the plain text `ORDER BY` in `db.py`. A weapon with several optics gets one line per optic. Long values wrap and are never truncated, since this is an accountability document.
 - `arms/pdf.py`: a small hand-written, stdlib-only PDF writer (same no-new-dependency reasoning as `auth.py`). It uses the built-in Helvetica fonts, so only Windows-1252 characters can be drawn; anything else loses its accent or prints as `?`.
 - `arms/printing.py`: wraps CUPS's command-line tools (also used by the Printers screen, below). These block, so the modal calls them through `asyncio.to_thread`, and the PDF is built on the main thread first because the sqlite connection can't cross threads. CUPS is an optional dependency in every package (`Recommends`/`optdepends`); without it only Save PDF works.
 
 Saving never overwrites an existing file (`open("xb")`). Any test that prints must use `_fake_cups()` from `tests/test_smoke.py`, so it can't queue a job on a real printer.
+
+## Hand receipts (DA Form 2062)
+
+`HandReceiptsScreen` (`arms/screens/hand_receipts.py`, "DA 2062s" on the Dashboard) prints a batch of DA 2062s, one per ticked weapon. `arms/da2062.py` gathers the items (`hand_receipts()`) and draws the form (`build_pdf()`). By request: TO is always blank (written in by hand), line 1 is the weapon with its serial, its optic follows if it has one, then the additional items; UI defaults to EA and QTY AUTH to 1.
+
+The official PDF is XFA-only and encrypted: its one real page just says to install Adobe Reader, so there is nothing to fill or overlay. The form is therefore drawn from scratch with `arms/pdf.py`, using positions and line weights copied from the XFA template of the DEC 2023 edition. It was checked by overlaying it on a pdf.js rendering of the official file (pdf.js supports XFA: `getDocument({enableXfa: true})` plus `XfaLayer`). Do the same if a new edition comes out. The template's font is Arial, which has the same widths as the Helvetica used here.
+
+- Both tables are `CheckableDataTable` (`arms/selectable.py`), not `SelectableDataTable`: ticks are kept by row key, so they survive moving, sorting and filtering, and `checked` includes ticked rows that a filter is hiding. The screen shows the count for that reason.
+- Additional items are in `receipt_items`; `included` stores their ticks. The FROM text is in `settings`, a general name/value table (`db.get_setting`/`set_setting`).
+- The form's "Material Number" is the NSN, *not* ARMS's `stock_number`, which isn't on the form. NSNs are kept per weapon/optic type in `material_numbers`, keyed by `db.item_type_key()` (ignores case and spacing).
+- Jobs are sent with `sides=one-sided`, so a duplex printer can't put one weapon's form on the back of another's. Each form is numbered "Page 1 of N" on its own.
+- An item too long for its row continues in the next. Nothing is cut off, as with the printed MAL.
 
 ## Printers screen
 
@@ -126,7 +138,7 @@ Saving never overwrites an existing file (`open("xb")`). Any test that prints mu
 
 ## Overdue sign-outs
 
-`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu exactly fills an 80x24 terminal. The menu grid is also full (3 rows of 4), so another button needs a layout change.
+`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu barely fits an 80x24 terminal. The menu has no gaps between its rows, so that four rows (up to 16 buttons) fit.
 
 ## Backups
 

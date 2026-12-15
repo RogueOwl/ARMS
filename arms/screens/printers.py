@@ -43,7 +43,7 @@ class AddPrinterModal(ModalScreen[bool]):
         self._picked: printing.Driver | None = None
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(classes="form-box", id="add_printer_form"):
+        with VerticalScroll(classes="form-box tight"):
             yield Static("Add Printer", classes="stats")
             yield Select([], id="device", prompt="Looking for printers...", disabled=True)
             yield Input(placeholder="Address (e.g. 192.168.1.50)", id="address")

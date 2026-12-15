@@ -75,6 +75,25 @@ CREATE TABLE IF NOT EXISTS service_records (
     status TEXT NOT NULL DEFAULT 'open'
 );
 
+CREATE TABLE IF NOT EXISTS material_numbers (
+    item_type TEXT PRIMARY KEY,
+    material_number TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipt_items (
+    id INTEGER PRIMARY KEY,
+    description TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    material_number TEXT NOT NULL,
+    included INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_signouts_item ON signouts(item_id);
 CREATE INDEX IF NOT EXISTS idx_signouts_open ON signouts(item_id, signed_in_at);
 CREATE INDEX IF NOT EXISTS idx_service_item ON service_records(item_id);
@@ -577,4 +596,82 @@ def close_service_record(conn, record_id: int, closed_by: int, closed_at: str, r
         (closed_at, closed_by, resolution, record_id),
     )
     set_weapon_status(conn, row["item_id"], "in_arms_room")
+    conn.commit()
+
+
+# -- hand receipts ---------------------------------------------------------------
+
+def item_type_key(name: str) -> str:
+    """How material_numbers identifies a weapon nomenclature or optic type:
+    ignoring case and spacing, like the printed MAL's grouping."""
+    return " ".join(name.split()).casefold()
+
+
+def list_item_types(conn) -> list[str]:
+    """Every weapon nomenclature and optic type in use, once each."""
+    rows = conn.execute("SELECT nomenclature AS name FROM weapons UNION SELECT optic_type FROM optics")
+    types = {}
+    for row in rows:
+        types.setdefault(item_type_key(row["name"]), " ".join(row["name"].split()))
+    return [types[key] for key in sorted(types)]
+
+
+def get_material_numbers(conn) -> dict[str, str]:
+    """Material numbers (NSNs) by item_type_key()."""
+    rows = conn.execute("SELECT item_type, material_number FROM material_numbers")
+    return {row["item_type"]: row["material_number"] for row in rows}
+
+
+def set_material_number(conn, name: str, material_number: str) -> None:
+    key = item_type_key(name)
+    conn.execute("DELETE FROM material_numbers WHERE item_type = ?", (key,))
+    if material_number:
+        conn.execute("INSERT INTO material_numbers VALUES (?, ?)", (key, material_number))
+    conn.commit()
+
+
+def list_receipt_items(conn):
+    """The additional items (sling, magazines...) that hand receipts can list
+    below the weapon. `included` is whether new ones do."""
+    return conn.execute("SELECT * FROM receipt_items ORDER BY id").fetchall()
+
+
+def save_receipt_item(
+    conn, item_id: int | None, description: str, quantity: int, unit: str, material_number: str
+) -> int:
+    """Change an additional item, or add one if item_id is None."""
+    values = (description, quantity, unit, material_number)
+    if item_id is None:
+        item_id = conn.execute(
+            "INSERT INTO receipt_items (description, quantity, unit, material_number) VALUES (?, ?, ?, ?)",
+            values,
+        ).lastrowid
+    else:
+        conn.execute(
+            """UPDATE receipt_items SET description = ?, quantity = ?, unit = ?, material_number = ?
+               WHERE id = ?""",
+            (*values, item_id),
+        )
+    conn.commit()
+    return item_id
+
+
+def delete_receipt_item(conn, item_id: int) -> None:
+    conn.execute("DELETE FROM receipt_items WHERE id = ?", (item_id,))
+    conn.commit()
+
+
+def set_included_receipt_items(conn, item_ids: set[int]) -> None:
+    conn.execute("UPDATE receipt_items SET included = 0")
+    conn.executemany("UPDATE receipt_items SET included = 1 WHERE id = ?", [(i,) for i in item_ids])
+    conn.commit()
+
+
+def get_setting(conn, name: str) -> str:
+    row = conn.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
+    return row["value"] if row else ""
+
+
+def set_setting(conn, name: str, value: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, value))
     conn.commit()

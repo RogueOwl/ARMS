@@ -1427,14 +1427,14 @@ async def _run_dashboard_arrow_key_navigation():
             expected = [
                 ("right", "signout"),
                 ("down", "mal"),
-                ("right", "personnel"),
-                ("right", "armorers"),
-                ("down", "logout"),
+                ("down", "branding"),
+                ("down", "logout"),     # short last row: lands on its last button
                 ("down", "logout"),     # already on last row: no-op
                 ("left", "backups"),
-                ("up", "personnel"),
-                ("up", "signin"),
-                ("up", "signin"),       # top row: no-op
+                ("up", "hand_receipts"),
+                ("up", "maintenance"),
+                ("up", "maintenance"),  # top row: no-op
+                ("left", "signin"),
                 ("left", "signout"),
                 ("left", "weapons"),
                 ("left", "weapons"),    # first button: no-op
@@ -2067,3 +2067,155 @@ async def _run_backups():
             await pilot.pause()
             assert type(app.screen).__name__ == "DashboardScreen"
             assert any("Could not back up" in n.message for n in app._notifications)
+
+
+def test_hand_receipts():
+    with _redirected_banner_path(), tempfile.TemporaryDirectory() as cups:
+        with _fake_cups(Path(cups)):
+            asyncio.run(_run_hand_receipts(Path(cups)))
+
+
+async def _run_hand_receipts(cups: Path):
+    """Batch DA 2062s, one per ticked weapon, on an 80x24 terminal."""
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+        conn = app.conn
+
+        def error():
+            return str(app.screen.query_one("#error", Label).render())
+
+        async def add_item(description, quantity, unit="EA"):
+            await _press(app, pilot, "add_item")
+            app.screen.query_one("#description", Input).value = description
+            app.screen.query_one("#quantity", Input).value = quantity
+            app.screen.query_one("#unit", Input).value = unit
+            await _press(app, pilot, "save")
+
+        def order(data, *expected):
+            position = 0
+            for text in expected:
+                position = data.find(text, position)
+                assert position != -1, f"missing or out of order: {text}"
+                position += len(text)
+
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(conn, _add_user(conn)))
+            for stock, name in (("R10", "M4 Carbine"), ("R2", "m4  carbine"), ("P1", "M17 Pistol")):
+                _db.create_weapon(conn, stock, f"SN-{stock}", name)
+            person = _db.create_personnel(conn, "Smith", "SGT", "HQ")
+            rifle = _db.get_weapon_by_serial(conn, "SN-R2")["id"]
+            _db.assign_personnel(conn, rifle, person)
+            _db.assign_optic(conn, _db.create_optic(conn, "ACOG-1", "ACOG (4x)"), rifle)
+            await pilot.pause()
+            for button in app.screen.query(Button):
+                assert app.screen.query_one(".panel").content_region.contains_region(button.region)
+
+            await _press(app, pilot, "hand_receipts")
+            screen = app.screen
+            table = screen.query_one("#receipt_weapons", DataTable)
+            extras = screen.query_one("#extra_items", DataTable)
+            await _press(app, pilot, "print_receipts")
+            assert "at least one weapon" in error()
+
+            # Ticks: Space toggles and stays while moving, filtering and
+            # sorting; a filter limits Select All but keeps hidden ticks.
+            assert app.focused is table
+            await pilot.press("space", "down", "space", "space")
+            assert table.checked == {table._row_key(0)} and table.get_row_at(0)[0] == "*"
+            table.set_filter("r2")
+            await _press(app, pilot, "select_all")
+            table.set_filter("")
+            await pilot.press("]")
+            ticked = {table.get_row_at(i)[1] for i in range(3) if table.get_row_at(i)[0]}
+            assert ticked == {"P1", "R2"}
+            assert "Selected: 2" in str(screen.query_one("#summary", Static).render())
+            await _press(app, pilot, "select_none")
+            screen.query_one(".panel").scroll_home(animate=False)
+            await pilot.pause()
+            await pilot.click("#receipt_weapons", offset=(12, 2))
+            assert table.checked == {table._row_key(1)}, "one click should tick a row"
+            await _press(app, pilot, "select_all")
+
+            # Additional items, with a quantity and unit each.
+            await _press(app, pilot, "edit_item")
+            assert "no additional item" in error()
+            await add_item("Sling", "")
+            await add_item("Bipod", "1")
+            await add_item("Magazine [30 rd]", "lots")
+            assert "whole number" in error()
+            app.screen.query_one("#quantity", Input).value = "7"
+            app.screen.query_one("#unit", Input).value = "se"
+            await _press(app, pilot, "save")
+            assert [extras.get_row_at(i)[0] for i in range(3)] == ["*"] * 3
+            assert "Magazine [30 rd]" in str(extras._get_row_renderables(2).cells[1])
+            extras.focus()
+            extras.move_cursor(row=1)
+            await pilot.press("space")  # no bipod
+            await pilot.pause()
+            assert [row["included"] for row in _db.list_receipt_items(conn)] == [1, 0, 1]
+
+            # Material numbers are per type, ignoring case and spacing.
+            await _press(app, pilot, "material_numbers")
+            app.screen.query_one("#item_type", Select).value = _db.list_item_types(conn)[2]
+            await pilot.pause()
+            app.screen.query_one("#material_number", Input).value = "1005-01-231-0973"
+            await _press(app, pilot, "save")
+            assert _db.get_material_numbers(conn) == {"m4 carbine": "1005-01-231-0973"}
+            await _press(app, pilot, "done")
+
+            screen.query_one("#issued_from", Input).value = "HHC Arms Room"
+            await _press(app, pilot, "print_receipts")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            for button in app.screen.query(Button):
+                assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+            app.screen.query_one("#pdf_path", Input).value = str(Path(tmp) / "forms")
+            await _press(app, pilot, "save_pdf")
+            data = (Path(tmp) / "forms.pdf").read_bytes()
+            assert data.count(b"/Type /Page ") == 3, "one form per weapon"
+            assert b"Smith" not in data, "TO is written in by hand"
+            assert b"Bipod" not in data
+            assert data.count(b"1005-01-231-0973") == 2
+            # Cells are drawn per row: item no., UI and QTY AUTH come last.
+            sling = (b"(Sling)", b"(EA)", b"(1)", b"(Magazine [30 rd])", b"(SE)", b"(7)")
+            order(
+                data,
+                b"(HHC Arms Room)", b"(M17 Pistol, SN SN-P1)", b"(1)", b"(EA)", b"(1)", *sling,
+                b"(m4 carbine, SN SN-R2)", b"(1)", b"(EA)", b"(1)",
+                b"(ACOG \\(4x\\), SN ACOG-1)", b"(2)", b"(EA)", b"(1)", *sling,
+                b"(M4 Carbine, SN SN-R10)", *sling,
+            )  # fmt: skip
+
+            # Printing is one-sided, so forms never share a sheet.
+            await _press(app, pilot, "print_receipts")
+            await app.workers.wait_for_complete()
+            await _press(app, pilot, "print")
+            for _ in range(100):
+                if app.screen is screen:
+                    break
+                await asyncio.sleep(0.05)
+            assert (cups / "args").read_text() == "-d Arms_Room -t DA Form 2062 -o sides=one-sided\n"
+            assert (cups / "job.pdf").read_bytes() == data
+
+            # FROM and the items are remembered.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "hand_receipts")
+            assert app.screen.query_one("#issued_from", Input).value == "HHC Arms Room"
+            extras = app.screen.query_one("#extra_items", DataTable)
+            assert [extras.get_row_at(i)[0] for i in range(3)] == ["*", "", "*"]
+            await _press(app, pilot, "remove_item")
+            assert [row["description"] for row in _db.list_receipt_items(conn)] == [
+                "Bipod", "Magazine [30 rd]",
+            ]  # fmt: skip
+
+
+def test_hand_receipt_fits_everything():
+    """Long items run on into the next row, and long lists onto a second page."""
+    from arms import da2062
+
+    words = [f"word{n}" for n in range(60)]
+    items = [da2062.Item(" ".join(words))] + [da2062.Item(f"Item-{n}") for n in range(20)]
+    data = da2062.build_pdf([items], "Long name " * 12)
+    assert all(word.encode() in data for word in words)
+    assert data.count(b"(EA)") == 21, "a continued item should still count once"
+    assert b"(Page 2 of 2)" in data

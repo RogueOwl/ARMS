@@ -1,8 +1,12 @@
-"""SelectableDataTable: a SortableDataTable with spreadsheet-style range
-multi-select. Used by MaintenanceScreen (both tables) and SignInScreen."""
+"""Two tables for picking several rows.
+
+SelectableDataTable: spreadsheet-style range multi-select. Used by
+MaintenanceScreen (both tables) and SignInScreen.
+CheckableDataTable: ticks that stay put. Used by HandReceiptsScreen."""
 
 from __future__ import annotations
 
+from textual import events
 from textual.binding import Binding
 from textual.coordinate import Coordinate
 from textual.message import Message
@@ -121,3 +125,65 @@ class SelectableDataTable(SortableDataTable):
             row_key, _ = self.coordinate_to_cell_key(Coordinate(row_index, 0))
             ids.append(int(row_key.value))
         return ids
+
+
+class CheckableDataTable(SortableDataTable):
+    """A DataTable whose rows are ticked one by one, with Space, Enter or a
+    click. Unlike SelectableDataTable's selection, ticks belong to row keys,
+    not positions, so they survive moving around, sorting, filtering and
+    reloading - a batch can be picked across several filters. `checked` holds
+    the ticked keys, including those of rows a filter is hiding. Every row's
+    first cell must be "" (the "Sel" column)."""
+
+    class CheckedChanged(Message):
+        def __init__(self, data_table: "CheckableDataTable") -> None:
+            self.data_table = data_table
+            super().__init__()
+
+    BINDINGS = [
+        Binding("space,enter", "toggle_row", "Tick/untick", show=False),
+        Binding("ctrl+a", "check_all", "Tick all", show=False),
+    ]
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.checked: set[str] = set()
+
+    def load_rows(self, rows) -> None:
+        rows = list(rows)
+        self.checked &= {key for _, key, _ in rows}
+        super().load_rows(rows)
+
+    def _render_filtered_rows(self) -> None:
+        super()._render_filtered_rows()
+        self._render_ticks()
+
+    def _row_key(self, row_index: int) -> str:
+        return self.coordinate_to_cell_key(Coordinate(row_index, 0)).row_key.value
+
+    def _render_ticks(self) -> None:
+        for row_index in range(self.row_count):
+            marker = "*" if self._row_key(row_index) in self.checked else ""
+            self.update_cell_at(Coordinate(row_index, 0), marker, update_width=False)
+
+    def set_checked(self, keys: set[str]) -> None:
+        self.checked = set(keys)
+        self._render_ticks()
+        self.post_message(self.CheckedChanged(self))
+
+    def _toggle(self, row_index: int) -> None:
+        self.set_checked(self.checked ^ {self._row_key(row_index)})
+
+    def action_toggle_row(self) -> None:
+        if self.row_count:
+            self._toggle(self.cursor_row)
+
+    def action_check_all(self) -> None:
+        """Tick every row the filter shows, keeping ticks on hidden ones."""
+        self.set_checked(self.checked | {self._row_key(i) for i in range(self.row_count)})
+
+    def on_click(self, event: events.Click) -> None:
+        # Not RowSelected: that only fires on a second click in the same cell.
+        row_index = event.style.meta.get("row", -1)
+        if 0 <= row_index < self.row_count:
+            self._toggle(row_index)

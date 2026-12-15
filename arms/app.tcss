@@ -49,12 +49,16 @@ Screen {
     margin-bottom: 1;
 }
 
+/* With .menu-grid's lack of row gaps, fits four rows of buttons in 80x24. */
+#dashboard {
+    padding: 0 2;
+}
+
 .menu-grid {
     layout: grid;
     grid-size: 4;
-    grid-gutter: 1 2;
+    grid-gutter: 0 2;
     height: auto;
-    margin-top: 1;
 }
 
 .menu-grid Button {
@@ -97,18 +101,27 @@ Input.filter {
     margin-right: 1;
 }
 
-/* Five fields deep: no gaps, so the buttons still fit on an 80x24 terminal. */
-#add_printer_form {
+/* Form with many fields: no gaps, so the buttons still fit on an 80x24 terminal. */
+.tight {
     max-height: 100%;
     padding: 0 2;
 }
 
-#add_printer_form Input, #add_printer_form Select {
+.tight Input, .tight Select {
     margin-bottom: 0;
 }
 
 #driver_suggestions {
     height: auto;
+    max-height: 6;
+}
+
+/* Two tables on one screen: keep both in reach. */
+#receipt_weapons {
+    max-height: 8;
+}
+
+#extra_items {
     max-height: 6;
 }
 

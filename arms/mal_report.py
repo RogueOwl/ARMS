@@ -25,7 +25,7 @@ _COLUMNS = (
 )
 
 
-def _natural_key(text: str) -> list:
+def natural_key(text: str) -> list:
     """Sort key that compares digit runs as numbers, so 2 comes before 10
     even when stock numbers aren't zero-padded."""
     return [int(p) if i % 2 else p for i, p in enumerate(re.split(r"(\d+)", text.casefold()))]
@@ -57,8 +57,8 @@ def mal_groups(conn) -> list[tuple[str, list[dict]]]:
             }
         )
     for _, rows in groups.values():
-        rows.sort(key=lambda r: (_natural_key(r["stock_number"]), _natural_key(r["serial_number"])))
-    return sorted(groups.values(), key=lambda g: _natural_key(g[0]))
+        rows.sort(key=lambda r: (natural_key(r["stock_number"]), natural_key(r["serial_number"])))
+    return sorted(groups.values(), key=lambda g: natural_key(g[0]))
 
 
 def _cell_lines(row: dict) -> list[list[str]]:

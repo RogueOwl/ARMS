@@ -22,7 +22,7 @@ class DashboardScreen(Screen):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        with Vertical(classes="panel"):
+        with Vertical(classes="panel", id="dashboard"):
             yield Static(id="summary", classes="stats")
             with Grid(classes="menu-grid"):
                 yield Button("Weapons", id="weapons")
@@ -32,6 +32,7 @@ class DashboardScreen(Screen):
                 yield Button("Optics", id="optics")
                 yield Button("MAL", id="mal")
                 yield Button("Personnel", id="personnel")
+                yield Button("DA 2062s", id="hand_receipts")
                 yield Button("Armorers", id="armorers")
                 yield Button("Branding", id="branding")
                 yield Button("Printers", id="printers")
@@ -98,6 +99,7 @@ class DashboardScreen(Screen):
         from arms.screens.armorers import ArmorersScreen
         from arms.screens.backups import BackupsScreen
         from arms.screens.branding import BrandingScreen
+        from arms.screens.hand_receipts import HandReceiptsScreen
         from arms.screens.mal import MALScreen
         from arms.screens.maintenance import MaintenanceScreen
         from arms.screens.optics import OpticsScreen
@@ -115,6 +117,7 @@ class DashboardScreen(Screen):
             "optics": OpticsScreen,
             "mal": MALScreen,
             "personnel": PersonnelScreen,
+            "hand_receipts": HandReceiptsScreen,
             "armorers": ArmorersScreen,
             "branding": BrandingScreen,
             "printers": PrintersScreen,

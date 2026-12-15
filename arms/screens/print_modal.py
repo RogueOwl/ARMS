@@ -1,0 +1,123 @@
+"""PrintModal: the dialog for printing a generated PDF, or saving it to print later."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from textual.app import ComposeResult
+from textual.containers import Horizontal, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import Button, Input, Label, Select, Static
+
+from arms import db, printing
+
+
+def _default_pdf_path(short_name: str) -> Path:
+    """A dated file name that isn't taken yet, in ~/Documents if there is one."""
+    folder = Path.home() / "Documents"
+    if not folder.is_dir():
+        folder = Path.home()
+    stem = f"{short_name.replace(' ', '-')}-{db.now_str()}"
+    path = folder / f"{stem}.pdf"
+    number = 2
+    while path.exists():
+        path = folder / f"{stem}-{number}.pdf"
+        number += 1
+    return path
+
+
+class PrintModal(ModalScreen[bool]):
+    """Subclasses set these and define build_pdf()."""
+
+    heading = ""
+    job_title = ""  # what the print queue shows
+    short_name = ""  # for messages and the suggested file name
+    one_sided = False
+
+    def build_pdf(self) -> bytes:
+        raise NotImplementedError
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="form-box tight"):
+            yield Static(self.heading, classes="stats")
+            yield Select([], id="printer", prompt="Looking for printers...", disabled=True)
+            yield Input(value=str(_default_pdf_path(self.short_name)), placeholder="PDF file", id="pdf_path")
+            # markup=False: shows file paths and messages from the print system.
+            yield Label("", id="print_error", classes="error", markup=False)
+            with Horizontal(classes="actions"):
+                yield Button("Print", variant="primary", id="print", disabled=True)
+                yield Button("Save PDF", id="save_pdf")
+                yield Button("Cancel", id="cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#pdf_path", Input).focus()
+        self.run_worker(self._load_printers())
+
+    async def _load_printers(self) -> None:
+        printers, default = await asyncio.to_thread(printing.list_printers)
+        select = self.query_one("#printer", Select)
+        if not printers:
+            select.prompt = "No printers - add one on the Printers screen"
+            return
+        select.prompt = "Select printer"
+        select.set_options([(name, name) for name in printers])
+        if default or len(printers) == 1:
+            select.value = default or printers[0]
+        select.disabled = False
+        self.query_one("#print", Button).disabled = False
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(False)
+        elif event.button.id == "save_pdf":
+            self._save_pdf()
+        elif event.button.id == "print":
+            select = self.query_one("#printer", Select)
+            if select.is_blank():
+                self.query_one("#print_error", Label).update("Select a printer.")
+                return
+            # Until lp answers, a second press would queue a second copy.
+            self._set_busy(True)
+            self.run_worker(self._print(select.value))
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if not self.query_one("#save_pdf", Button).disabled:
+            self._save_pdf()
+
+    def _set_busy(self, busy: bool) -> None:
+        for button in self.query(Button):
+            button.disabled = busy
+
+    async def _print(self, printer: str) -> None:
+        data = self.build_pdf()
+        try:
+            await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, self.one_sided)
+        except printing.PrintError as exc:
+            self.query_one("#print_error", Label).update(str(exc))
+            self._set_busy(False)
+            return
+        self.app.notify(f"{self.short_name} sent to {printer}.", markup=False)
+        self.dismiss(True)
+
+    def _save_pdf(self) -> None:
+        error = self.query_one("#print_error", Label)
+        text = self.query_one("#pdf_path", Input).value.strip()
+        if not text:
+            error.update("Enter a file name for the PDF.")
+            return
+        try:
+            path = Path(text).expanduser().absolute()
+            if path.suffix.lower() != ".pdf":
+                path = path.with_name(path.name + ".pdf")
+            data = self.build_pdf()
+            with path.open("xb") as file:  # "x": never overwrite an existing file
+                file.write(data)
+        except FileExistsError:
+            error.update("That file already exists - choose another name.")
+            return
+        except (OSError, RuntimeError, ValueError) as exc:
+            error.update(f"Could not save: {getattr(exc, 'strerror', None) or exc}")
+            return
+        self.app.notify(f"{self.short_name} saved to {path}", markup=False)
+        self.dismiss(True)

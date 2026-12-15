@@ -79,8 +79,10 @@ def wrap(text: str, size: float, max_width: float) -> list[str]:
 
 
 class PDF:
-    def __init__(self, title: str) -> None:
+    def __init__(self, title: str, width: float = PAGE_WIDTH, height: float = PAGE_HEIGHT) -> None:
         self.title = title
+        self.width = width
+        self.height = height
         self._pages: list[bytearray] = []
 
     @property
@@ -91,9 +93,10 @@ class PDF:
         self._pages.append(bytearray())
 
     def text(
-        self, x: float, y: float, text: str, size: float, bold: bool = False, page: int = -1
-    ) -> None:
-        font = "F2" if bold else "F1"
+        self, x: float, y: float, text: str, size: float, bold: bool = False,
+        italic: bool = False, page: int = -1,
+    ) -> None:  # fmt: skip
+        font = f"F{1 + bold + 2 * italic}"
         self._pages[page] += b"BT /%s %.2f Tf %.2f %.2f Td %s Tj ET\n" % (
             font.encode(), size, x, y, self._string(text),
         )  # fmt: skip
@@ -110,8 +113,8 @@ class PDF:
         return b"(" + escaped + b")"
 
     def to_bytes(self) -> bytes:
-        # Objects 1-5 are fixed; each page then takes two (page, its content).
-        page_ids = [6 + 2 * i for i in range(len(self._pages))]
+        # Objects 1-7 are fixed; each page then takes two (page, its content).
+        page_ids = [8 + 2 * i for i in range(len(self._pages))]
         font = b"<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>"
         objects = [
             b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -119,13 +122,15 @@ class PDF:
             % (len(page_ids), b" ".join(b"%d 0 R" % i for i in page_ids)),
             font % b"Helvetica",
             font % b"Helvetica-Bold",
+            font % b"Helvetica-Oblique",
+            font % b"Helvetica-BoldOblique",
             b"<< /Producer (ARMS) /Title %s >>" % self._string(self.title),
         ]
         for page_id, content in zip(page_ids, self._pages):
             objects.append(
                 b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R "
-                b"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>"
-                % (PAGE_WIDTH, PAGE_HEIGHT, page_id + 1)
+                b"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> >>"
+                % (self.width, self.height, page_id + 1)
             )
             objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content))
 
@@ -138,7 +143,7 @@ class PDF:
         out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
         for offset in offsets:
             out += b"%010d 00000 n \n" % offset
-        out += b"trailer\n<< /Size %d /Root 1 0 R /Info 5 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        out += b"trailer\n<< /Size %d /Root 1 0 R /Info 7 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
             len(objects) + 1, xref,
         )  # fmt: skip
         return bytes(out)

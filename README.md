@@ -175,6 +175,15 @@ point every login at the same database file so history stays consistent.
   printing uses CUPS (the `lp` command, from `cups-client` on
   Debian/Fedora or `cups` on Arch) and offers whichever printers are set
   up there; saving a PDF needs nothing extra.
+- **DA 2062s** - prints hand receipts (DA Form 2062) in batches, one per
+  weapon. Tick the weapons, set what goes in the FROM box, and add any
+  additional items, such as a sling, bipod, or magazines, each with its own
+  quantity and UI. Each form lists the weapon and its serial, then its optic
+  and serial if one is assigned, then the ticked additional items. FROM and
+  the items are remembered. TO is left blank to write in, as are ARC, CIIC
+  and columns A-F. **Material Numbers...** optionally sets the NSN for each
+  type of weapon and optic. ARMS draws the DEC 2023 edition of the form
+  itself, because the Army's PDF only opens in Adobe Reader.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the
   network, or takes an IP address. Most network printers need no driver; for
@@ -200,10 +209,11 @@ The codebase is organized as:
 - `arms/auth.py` - password hashing for armorer accounts
 - `arms/branding.py` - the login/bootstrap ASCII art banner
 - `arms/backup.py` - automatic and manual database backups
+- `arms/da2062.py` - the DA Form 2062 hand receipt
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
 - `arms/printing.py` - printing and printer setup through CUPS
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
   signout, signin, maintenance, optics, personnel, armorers, branding,
-  printers, backups, history)
+  printers, backups, hand receipts, history)
