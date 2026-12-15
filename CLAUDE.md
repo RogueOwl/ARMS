@@ -112,7 +112,7 @@ Saving never overwrites an existing file (`open("xb")`). Any test that prints mu
 
 ## Hand receipts (DA Form 2062)
 
-`HandReceiptsScreen` (`arms/screens/hand_receipts.py`, "DA 2062s" on the Dashboard) prints a batch of DA 2062s, one per ticked weapon. `arms/da2062.py` gathers the items (`hand_receipts()`) and draws the form (`build_pdf()`). By request: TO is always blank (written in by hand), line 1 is the weapon with its serial and stock number, its optic follows if it has one, then the additional items; UI defaults to EA and QTY AUTH to 1.
+`HandReceiptsScreen` (`arms/screens/hand_receipts.py`, "DA 2062s" on the Dashboard) prints a batch of DA 2062s, one per ticked weapon. `arms/da2062.py` gathers the items (`hand_receipts()`) and draws the form (`build_pdf()`). By request: TO is the weapon's MAL assignee, shown as in the screen's "Assigned To" column, or blank to write in by hand if it has none (it isn't taken from sign-outs), line 1 is the weapon with its serial and stock number, its optic follows if it has one, then the additional items; UI defaults to EA and QTY AUTH to 1.
 
 The official PDF is XFA-only and encrypted: its one real page just says to install Adobe Reader, so there is nothing to fill or overlay. The form is therefore drawn from scratch with `arms/pdf.py`, using positions and line weights copied from the XFA template of the DEC 2023 edition. It was checked by overlaying it on a pdf.js rendering of the official file (pdf.js supports XFA: `getDocument({enableXfa: true})` plus `XfaLayer`). Do the same if a new edition comes out. The template's font is Arial, which has the same widths as the Helvetica used here.
 

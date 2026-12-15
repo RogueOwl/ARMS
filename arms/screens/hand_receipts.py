@@ -1,7 +1,8 @@
 """DA 2062 screen: print hand receipts in batches, one per selected weapon.
 
 Each lists the weapon, any optic assigned to it, and the ticked additional
-items. TO is left blank, to be written in when the weapon is issued.
+items. TO is whoever the weapon is assigned to on the MAL, or else left blank to
+be written in when the weapon is issued.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ class PrintHandReceiptsModal(PrintModal):
     short_name = "DA2062"
     one_sided = True  # or one weapon's form could end up on the back of another's
 
-    def __init__(self, receipts: list[list[da2062.Item]], issued_from: str) -> None:
+    def __init__(self, receipts: list[da2062.Receipt], issued_from: str) -> None:
         super().__init__()
         self.receipts = receipts
         self.issued_from = issued_from

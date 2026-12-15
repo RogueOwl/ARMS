@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from arms import db
 from arms.mal_report import natural_key
 from arms.pdf import PAGE_HEIGHT, PAGE_WIDTH, PDF, text_width, wrap
+from arms.screens.personnel import format_personnel_display
 
 TITLE = "DA Form 2062"
 
@@ -60,16 +61,23 @@ class Item:
     unit: str = "EA"
 
 
-def hand_receipts(conn, weapon_ids: set[int]) -> list[list[Item]]:
-    """One receipt (its items) per weapon, in stock number order: the weapon,
-    then any optic assigned to it, then the included additional items."""
+@dataclass
+class Receipt:
+    items: list[Item]
+    issued_to: str = ""  # blank is left to write in
+
+
+def hand_receipts(conn, weapon_ids: set[int]) -> list[Receipt]:
+    """One receipt per weapon, in stock number order, made out to whoever the
+    weapon is assigned to on the MAL. Its items are the weapon, then any optic
+    assigned to it, then the included additional items."""
     numbers = db.get_material_numbers(conn)
     extras = [
         Item(row["description"], row["material_number"], row["quantity"], row["unit"])
         for row in db.list_receipt_items(conn)
         if row["included"]
     ]
-    weapons = [w for w in db.list_weapons(conn) if w["id"] in weapon_ids]
+    weapons = [w for w in db.list_weapons_with_mal(conn) if w["id"] in weapon_ids]
     weapons.sort(key=lambda w: (natural_key(w["stock_number"]), natural_key(w["serial_number"])))
 
     def serialized(name: str, serial: str, stock_number: str = "") -> Item:
@@ -78,12 +86,22 @@ def hand_receipts(conn, weapon_ids: set[int]) -> list[list[Item]]:
             description += f", Stock #: {stock_number}"
         return Item(description, numbers.get(db.item_type_key(name), ""))
 
+    def assigned_to(weapon) -> str:
+        if not weapon["assigned_personnel_id"]:
+            return ""
+        return format_personnel_display(
+            weapon["personnel_name"], weapon["personnel_rank"] or "", weapon["personnel_section"] or ""
+        )
+
     return [
-        [
-            serialized(weapon["nomenclature"], weapon["serial_number"], weapon["stock_number"]),
-            *(serialized(o["optic_type"], o["serial_number"]) for o in db.get_optics_for_item(conn, weapon["id"])),
-            *extras,
-        ]
+        Receipt(
+            [
+                serialized(weapon["nomenclature"], weapon["serial_number"], weapon["stock_number"]),
+                *(serialized(o["optic_type"], o["serial_number"]) for o in db.get_optics_for_item(conn, weapon["id"])),
+                *extras,
+            ],
+            assigned_to(weapon),
+        )
         for weapon in weapons
     ]
 
@@ -147,7 +165,7 @@ def _fitted(page: _Page, x: float, y: float, text: str, width: float) -> None:
     page.text(x, y, text, size * min(1.0, width / actual) if actual else size)
 
 
-def _first_page(pdf: PDF, issued_from: str, number: str) -> _Page:
+def _first_page(pdf: PDF, issued_from: str, issued_to: str, number: str) -> _Page:
     page = _Page(pdf, 6.35)
     _draw_frame(page, 0, 197.556)
     center = 33.08
@@ -160,6 +178,7 @@ def _first_page(pdf: PDF, issued_from: str, number: str) -> _Page:
     page.text(145.425, 3.2, "TO:")
     page.text(223.301, 3.2, "HAND RECEIPT IDENTIFIER", 7.8)
     _fitted(page, 67.9, 8.5, issued_from, 74.5)
+    _fitted(page, 146.0, 8.5, issued_to, 74.5)
 
     page.line(0, 10.792, _WIDTH, 10.792, _MEDIUM)
     for x in (29.783, 89.541, 149.299, 209.058, 239.408):
@@ -216,19 +235,19 @@ def _rows(items: list[Item]) -> list[tuple[dict[int, str], list[str], list[str]]
     return rows
 
 
-def build_pdf(receipts: list[list[Item]], issued_from: str) -> bytes:
+def build_pdf(receipts: list[Receipt], issued_from: str) -> bytes:
     """All the receipts in one PDF, each starting on a page of its own and
-    numbered by itself. TO, ARC, CIIC and columns A-F are left to write in."""
+    numbered by itself. ARC, CIIC and columns A-F are left to write in."""
     pdf = PDF(TITLE, PAGE_HEIGHT, PAGE_WIDTH)  # landscape
     first, following = len(_FIRST_ROWS) - 1, len(_NEXT_ROWS) - 1
-    for items in receipts:
-        rows = _rows(items)
+    for receipt in receipts:
+        rows = _rows(receipt.items)
         chunks = [rows[:first]]
         chunks += [rows[i : i + following] for i in range(first, len(rows), following)]
         for index, chunk in enumerate(chunks):
             number = f"Page {index + 1} of {len(chunks)}"
             if index == 0:
-                page = _first_page(pdf, issued_from, number)
+                page = _first_page(pdf, issued_from, receipt.issued_to, number)
                 edges = _FIRST_ROWS
             else:
                 page = _next_page(pdf, number)

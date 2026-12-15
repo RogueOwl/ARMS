@@ -2189,7 +2189,7 @@ async def _run_hand_receipts(cups: Path):
             await _press(app, pilot, "save_pdf")
             data = (Path(tmp) / "forms.pdf").read_bytes()
             assert data.count(b"/Type /Page ") == 3, "one form per weapon"
-            assert b"Smith" not in data, "TO is written in by hand"
+            assert data.count(b"Smith") == 1, "only the assigned weapon's form has a TO"
             assert b"Bipod" not in data
             assert data.count(b"1005-01-231-0973") == 2
             # Cells are drawn per row: item no., UI and QTY AUTH come last.
@@ -2197,7 +2197,7 @@ async def _run_hand_receipts(cups: Path):
             order(
                 data,
                 b"(HHC Arms Room)", b"(M17 Pistol, SN: SN-P1, Stock #: P1)", b"(1)", b"(EA)", b"(1)", *sling,
-                b"(m4 carbine, SN: SN-R2, Stock #: R2)", b"(1)", b"(EA)", b"(1)",
+                b"(SGT Smith \\(HQ\\))", b"(m4 carbine, SN: SN-R2, Stock #: R2)", b"(1)", b"(EA)", b"(1)",
                 b"(ACOG \\(4x\\), SN: ACOG-1)", b"(2)", b"(EA)", b"(1)", *sling,
                 b"(M4 Carbine, SN: SN-R10, Stock #: R10)", *sling,
             )  # fmt: skip
@@ -2231,7 +2231,7 @@ def test_hand_receipt_fits_everything():
 
     words = [f"word{n}" for n in range(60)]
     items = [da2062.Item(" ".join(words))] + [da2062.Item(f"Item-{n}") for n in range(20)]
-    data = da2062.build_pdf([items], "Long name " * 12)
+    data = da2062.build_pdf([da2062.Receipt(items, "Long recipient " * 12)], "Long name " * 12)
     assert all(word.encode() in data for word in words)
     assert data.count(b"(EA)") == 21, "a continued item should still count once"
     assert b"(Page 2 of 2)" in data
