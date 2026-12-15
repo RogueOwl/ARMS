@@ -24,6 +24,7 @@ Summary:        Arms Room Management System - terminal UI for tracking arms room
 License:        MIT
 URL:            https://github.com/RogueOwl/ARMS
 Requires:       python3
+Recommends:     cups-client
 
 %description
 ARMS (Arms Room Management System) is a terminal UI for tracking arms room

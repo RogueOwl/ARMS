@@ -151,6 +151,13 @@ point every login at the same database file so history stays consistent.
   the selection over several at once (marked with a `*`), then Send to
   Maintenance or Return to Service - the same description/performed-by
   or resolution applies to all of them.
+- **MAL** - the Master Authorization List: who each weapon is assigned to.
+  **Print / PDF...** on that screen prints the whole list, or saves it as a
+  PDF to print later. Weapons are grouped by name and listed by stock
+  number, with serial, optic type and serial, and assigned person. Direct
+  printing uses CUPS (the `lp` command, from `cups-client` on
+  Debian/Fedora or `cups` on Arch) and offers whichever printers are set
+  up there; saving a PDF needs nothing extra.
 - **History** - the full sign-out and service timeline for a single
   weapon, for accountability and audits.
 
@@ -167,6 +174,9 @@ The codebase is organized as:
 - `arms/db.py` - SQLite schema and all data access
 - `arms/auth.py` - password hashing for armorer accounts
 - `arms/branding.py` - the login/bootstrap ASCII art banner
+- `arms/mal_report.py` - the printed MAL's contents and page layout
+- `arms/pdf.py` - minimal PDF writer
+- `arms/printing.py` - listing printers and printing through CUPS
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
   signout, signin, maintenance, optics, personnel, armorers, branding,

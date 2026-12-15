@@ -12,6 +12,7 @@ pkgbase = arms-tui
 	makedepends = python-wheel
 	depends = python
 	depends = python-textual
+	optdepends = cups: print the MAL directly to a printer
 	source = arms-tui-0.10.3.tar.gz::https://github.com/RogueOwl/ARMS/archive/refs/tags/v0.10.3.tar.gz
 	sha256sums = 126d5a0e63e0885ad6d72bfd0fa7ccdf02dd6297def77a0586c51d46b30ff03c
 

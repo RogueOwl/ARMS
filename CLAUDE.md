@@ -105,6 +105,15 @@ Every table listing weapons, optics, or personnel (Weapons, Optics, Personnel, M
 
 Like a sort, a filter rebuild moves rows to new positions. So `MaintenanceScreen` handles `Filtered` by collapsing its position-based selection to the cursor row. `SignOutScreen` re-syncs its MAL auto-fill. `_apply_mal_default()` skips re-applying when the weapon under the cursor hasn't changed (`force=True` from `_reload_weapons()`, since reloading personnel resets the Select). Without that, every keystroke would wipe a personnel pick the armorer made by hand. For the same reason, `on_data_table_row_highlighted` there reads the cursor's *current* row instead of `event.row_key`, because a rebuild can queue stale `RowHighlighted` messages. If you add another table of weapons/optics/personnel, populate it with `load_rows` and add a `FilterInput` above it.
 
+## Printing the MAL
+
+`MALScreen`'s "Print / PDF..." opens `PrintMALModal`, which either pipes the PDF to a printer or saves it. It always covers every weapon, ignoring the screen's filter and sort. It uses three modules:
+- `arms/mal_report.py`: `mal_groups(conn)` does the grouping and ordering, `build_mal_pdf(conn)` the page layout. Weapons are grouped by nomenclature (ignoring case/spacing, so there's no nomenclature column), and both groups and stock numbers use a natural sort (`R2` before `R10`, `M4` before `M17`), unlike the plain text `ORDER BY` in `db.py`. A weapon with several optics gets one line per optic. Long values wrap and are never truncated, since this is an accountability document.
+- `arms/pdf.py`: a small hand-written, stdlib-only PDF writer (same no-new-dependency reasoning as `auth.py`). It uses the built-in Helvetica fonts, so only Windows-1252 characters can be drawn; anything else loses its accent or prints as `?`.
+- `arms/printing.py`: wraps CUPS's `lpstat`/`lp`. These block, so the modal calls them through `asyncio.to_thread`, and the PDF is built on the main thread first because the sqlite connection can't cross threads. CUPS is an optional dependency in every package (`Recommends`/`optdepends`); without it only Save PDF works.
+
+Saving never overwrites an existing file (`open("xb")`). Any test that prints must use `_fake_cups()` from `tests/test_smoke.py`, so it can't queue a job on a real printer.
+
 ## Auth
 
 Password hashing (`arms/auth.py`) is PBKDF2-HMAC-SHA256 via stdlib `hashlib`/`secrets`/`hmac` only — no third-party crypto dependency. `hash_password` returns `(salt, hash)`; `verify_password` uses `hmac.compare_digest`. Follow this pattern (stdlib-only) if you touch auth.

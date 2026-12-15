@@ -16,6 +16,7 @@ from pathlib import Path
 
 from textual.widgets import Button, DataTable, Input, Label, Select, Static, TextArea
 
+from arms import auth as _auth
 from arms import branding as _branding
 from arms import db as _db
 from arms.app import ArmsApp
@@ -1657,3 +1658,106 @@ async def _run_merge_personnel():
             assert _db.personnel_usage(conn, keep) == (2, 1)
             assert _db.get_weapon(conn, w1)["assigned_personnel_id"] == keep
             assert table.row_count == 2
+
+
+@contextlib.contextmanager
+def _fake_cups(folder: Path):
+    """Puts stand-in lp/lpstat commands first on PATH. Every print test must
+    use this, or it could queue a job on a real printer. `lp` stores its
+    arguments and the job in `folder`, or fails if `folder`/fail exists."""
+    scripts = {
+        "lpstat": 'case "$1" in\n'
+        "-e) printf 'Office_Laser\\nArms_Room\\n' ;;\n"
+        "-d) echo 'system default destination: Arms_Room' ;;\nesac\n",
+        "lp": f'if [ -e "{folder}/fail" ]; then echo "lp: [bad] printer" >&2; exit 1; fi\n'
+        f'echo "$@" > "{folder}/args"\ncat > "{folder}/job.pdf"\n',
+    }
+    for name, body in scripts.items():
+        (folder / name).write_text("#!/bin/sh\n" + body)
+        (folder / name).chmod(0o755)
+    old_path = os.environ["PATH"]
+    os.environ["PATH"] = f"{folder}{os.pathsep}{old_path}"
+    try:
+        yield
+    finally:
+        os.environ["PATH"] = old_path
+
+
+def test_print_mal():
+    with _redirected_banner_path(), tempfile.TemporaryDirectory() as cups:
+        with _fake_cups(Path(cups)):
+            asyncio.run(_run_print_mal(Path(cups)))
+
+
+async def _run_print_mal(cups: Path):
+    """Save the MAL as a PDF and print it, on an 80x24 terminal. Checks the
+    printed order: grouped by weapon name, then by stock number, with digits compared as
+    numbers (M4 before M17, R2 before R10)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+        conn = app.conn
+        _db.create_weapon(conn, "R10", "SN-TEN", "M4 Carbine")
+        _db.create_weapon(conn, "R2", "SN-TWO", "M4 Carbine")
+        _db.create_weapon(conn, "R1", "SN-NINER", "M17 Pistol")
+        person = _db.create_personnel(conn, "Muñoz", "SGT", "HQ")
+        optic = _db.create_optic(conn, "ACOG-77", "ACOG (4x)")
+        weapon = _db.get_weapon_by_serial(conn, "SN-TWO")
+        _db.assign_personnel(conn, weapon["id"], person)
+        _db.assign_optic(conn, optic, weapon["id"])
+
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(conn, _add_user(conn)))
+            await pilot.pause()
+            await _press(app, pilot, "mal")
+            mal_screen = app.screen
+
+            # Save as PDF: ".pdf" is added, and an existing file is kept.
+            target = Path(tmp) / "mal.pdf"
+            target.write_bytes(b"old")
+            await _press(app, pilot, "print_mal")
+            for button in app.screen.query(Button):
+                assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+            app.screen.query_one("#pdf_path", Input).value = str(Path(tmp) / "mal")
+            await _press(app, pilot, "save_pdf")
+            assert "already exists" in str(app.screen.query_one("#print_error", Label).render())
+            assert target.read_bytes() == b"old"
+            app.screen.query_one("#pdf_path", Input).value = str(Path(tmp) / "mal2")
+            await _press(app, pilot, "save_pdf")
+            assert app.screen is mal_screen, "saving should close the dialog"
+            data = (Path(tmp) / "mal2.pdf").read_bytes()
+            assert data.startswith(b"%PDF-")
+
+            expected = [
+                b"(M4 Carbine \\(2\\))", b"(R2)", b"(SN-TWO)", b"(ACOG \\(4x\\))", b"(ACOG-77)",
+                b"(SGT Mu\xf1oz \\(HQ\\))", b"(R10)", b"(SN-TEN)",
+                b"(M17 Pistol \\(1\\))", b"(SN-NINER)", b"(Page 1 of 1)",
+            ]  # fmt: skip
+            positions = [data.find(text) for text in expected]
+            assert -1 not in positions, f"missing from the PDF: {expected[positions.index(-1)]}"
+            assert positions == sorted(positions), "PDF rows are out of order"
+
+            # Print: the CUPS default is preselected; a failure is shown as is.
+            await _press(app, pilot, "print_mal")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.screen.query_one("#printer", Select).value == "Arms_Room"
+            (cups / "fail").touch()
+            await _press(app, pilot, "print")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "lp: [bad] printer" in str(app.screen.query_one("#print_error", Label).render())
+            (cups / "fail").unlink()
+            await _press(app, pilot, "print")
+            for _ in range(100):
+                if app.screen is mal_screen:
+                    break
+                await asyncio.sleep(0.05)
+            assert app.screen is mal_screen, "printing should close the dialog"
+            assert (cups / "args").read_text().startswith("-d Arms_Room ")
+            assert (cups / "job.pdf").read_bytes() == data
+
+
+def _add_user(conn) -> str:
+    salt, password_hash = _auth.hash_password("secretpass")
+    _db.create_user(conn, "alice", password_hash, salt, is_admin=True)
+    return "alice"

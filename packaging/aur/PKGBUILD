@@ -7,6 +7,7 @@ arch=('any')
 url="https://github.com/RogueOwl/ARMS"
 license=('MIT')
 depends=('python' 'python-textual')
+optdepends=('cups: print the MAL directly to a printer')
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 checkdepends=('python-pytest')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")

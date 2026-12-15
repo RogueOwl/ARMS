@@ -31,6 +31,13 @@ Screen {
     height: 1;
 }
 
+/* Print-system messages can run longer than one line. */
+#print_error {
+    height: auto;
+    min-height: 1;
+    max-height: 3;
+}
+
 .status {
     color: $success;
     height: 1;

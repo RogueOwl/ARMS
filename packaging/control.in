@@ -4,6 +4,7 @@ Section: utils
 Priority: optional
 Architecture: __ARCH__
 Depends: python3 (>= 3.9)
+Recommends: cups-client
 Maintainer: RogueOwl <rogueowl2751@proton.me>
 Homepage: https://github.com/RogueOwl/ARMS
 Description: Arms Room Management System - terminal UI for tracking arms room equipment
