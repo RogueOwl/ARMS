@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rich.markup import escape
+
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
@@ -41,7 +43,7 @@ class SignOutScreen(Screen):
 
     def on_mount(self) -> None:
         table = self.query_one("#weapons_table", DataTable)
-        table.add_columns("Stock #", "Serial", "Nomenclature", "Last Signed Out")
+        table.add_columns("Stock #", "Serial", "Nomenclature", "Last Signed Out", "Optic")
         self.query_one("#signed_out_at", Input).value = db.now_str()
         self.query_one("#personnel_suggestions", OptionList).display = False
         # Personnel options must exist before _reload_weapons() tries to
@@ -55,12 +57,16 @@ class SignOutScreen(Screen):
 
     def _reload_weapons(self) -> None:
         table = self.query_one("#weapons_table", SortableDataTable)
+        optics: dict[int, list[str]] = {}
+        for o in db.list_optics(self.app.conn):
+            optics.setdefault(o["assigned_item_id"], []).append(f"{o['optic_type']} {o['serial_number']}")
         table.load_rows(
             (
                 (
                     weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"],
                     # Date only - legacy rows may still carry a time component.
                     (weapon["last_signout_at"] or "")[:10],
+                    escape(", ".join(optics.get(weapon["id"], []))),
                 ),
                 str(weapon["id"]),
                 " ".join((weapon["stock_number"], weapon["serial_number"], weapon["nomenclature"])),
@@ -262,7 +268,7 @@ class SignOutScreen(Screen):
         condition_out = self.query_one("#condition_out", Input).value.strip()
         notes = self.query_one("#notes", Input).value.strip()
 
-        db.open_signout(
+        signout_id = db.open_signout(
             self.app.conn, weapon["id"], personnel_id, self.app.current_user["id"], signed_out_at,
             expected_return, condition_out, notes,
         )
@@ -272,7 +278,11 @@ class SignOutScreen(Screen):
         person = db.get_personnel(self.app.conn, personnel_id)
         who = format_personnel_display(person["full_name"], person["rank"] or "", person["section"] or "")
         stock = weapon["stock_number"] or weapon["serial_number"]
-        self.app.notify(f"Signed out {stock} ({weapon['serial_number']}) to {who}.")
+        optics = db.describe_signout_optics(db.get_signout(self.app.conn, signout_id)["optics"])
+        with_optics = f" with {optics}" if optics else ""
+        self.app.notify(
+            f"Signed out {stock} ({weapon['serial_number']}){with_optics} to {who}.", markup=False
+        )
         error.update("")
         self.query_one("#new_personnel", Input).value = ""
         self.query_one("#notes", Input).value = ""

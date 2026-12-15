@@ -264,8 +264,9 @@ async def _run_smoke():
             assert sv_table.row_count == 1, f"expected 1 service history row, got {sv_table.row_count}"
             assert str(sh_table.get_cell_at((0, 0))) == "SGT Smith (1st Platoon)", \
                 "weapon history should show 'Rank Name (Section)', not just the name"
-            assert str(sh_table.get_cell_at((0, 1))) == "2026-01-01"
-            assert str(sh_table.get_cell_at((0, 3))) == "2026-01-02"
+            assert str(sh_table.get_cell_at((0, 1))) == "ACOG ACOG-001"
+            assert str(sh_table.get_cell_at((0, 2))) == "2026-01-01"
+            assert str(sh_table.get_cell_at((0, 4))) == "2026-01-02"
             assert str(sv_table.get_cell_at((0, 0))) == "2026-01-03"
             assert str(sv_table.get_cell_at((0, 3))) == "2026-01-04"
 
@@ -2228,3 +2229,73 @@ def test_hand_receipt_fits_everything():
     assert all(word.encode() in data for word in words)
     assert data.count(b"(EA)") == 21, "a continued item should still count once"
     assert b"(Page 2 of 2)" in data
+
+
+def test_signouts_record_optics():
+    with _redirected_banner_path():
+        asyncio.run(_run_signouts_record_optics())
+
+
+async def _run_signouts_record_optics():
+    """A sign-out keeps the optic that went out with the weapon, whatever
+    happens to that optic later."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "arms_test.db"
+        # A database from before optics were recorded, with a weapon out that
+        # has an optic assigned now.
+        old = _db.connect(db_path)
+        old.execute("ALTER TABLE signouts DROP COLUMN optics")
+        user_id = _db.get_user_by_username(old, _add_user(old))["id"]
+        person = _db.create_personnel(old, "Smith", "SGT", "")
+        for n in range(1, 4):
+            _db.create_weapon(old, f"R{n}", f"SN-{n}", "M4 Carbine")
+        old.execute(
+            "INSERT INTO signouts (item_id, personnel_id, signed_out_by, signed_out_at) VALUES (1, ?, ?, '2026-01-01')",
+            (person, user_id),
+        )
+        _db.set_weapon_status(old, 1, "signed_out")
+        _db.assign_optic(old, _db.create_optic(old, "A-1", "ACOG"), 1)
+        acog = _db.create_optic(old, "A-2", "ACOG [4x]")
+        _db.assign_optic(old, acog, 2)
+        old.commit()
+        old.close()
+
+        app = ArmsApp(db_path=db_path)
+        conn = app.conn
+        async with app.run_test(size=(120, 50)) as pilot:
+            app.login(_db.get_user(conn, user_id))
+            await pilot.pause()
+
+            await _press(app, pilot, "signout")
+            table = app.screen.query_one("#weapons_table", DataTable)
+            assert "ACOG [4x] A-2" in str(table._get_row_renderables(0).cells[4])
+            for _ in range(2):  # R2 with its optic, then R3 without one
+                app.screen.query_one("#personnel", Select).value = person
+                await pilot.pause()
+                await _press(app, pilot, "signout")
+            messages = [n.message for n in app._notifications]
+            assert any("(SN-2) with ACOG [4x] A-2 to SGT Smith." in m for m in messages), messages
+            assert any("(SN-3) to SGT Smith." in m for m in messages), messages
+            await _press(app, pilot, "back")
+
+            # Moved to another weapon and then deleted: the record stays.
+            _db.assign_optic(conn, acog, 3)
+            _db.delete_optic(conn, acog)
+
+            await _press(app, pilot, "signin")
+            table = app.screen.query_one("#signouts_table", DataTable)
+            shown = [str(table._get_row_renderables(i).cells[6]).strip() for i in range(3)]
+            assert shown == ["not recorded", "ACOG [4x] A-2", ""]
+            table.set_filter("a-2")
+            assert table.row_count == 1 and str(table.get_cell_at((0, 2))) == "SN-2"
+            await _press(app, pilot, "signin")
+            assert any(
+                n.message == "Signed in 1 weapon. Check for: ACOG [4x] A-2." for n in app._notifications
+            )
+            await _press(app, pilot, "back")
+
+            await _press(app, pilot, "weapons")
+            app.screen.query_one("#weapons_table", DataTable).move_cursor(row=1)
+            await _press(app, pilot, "history")
+            history = app.screen.query_one("#signout_history", DataTable)
+            assert "ACOG [4x] A-2" in str(history._get_row_renderables(0).cells[1])

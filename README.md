@@ -136,7 +136,9 @@ point every login at the same database file so history stays consistent.
 - **Optics** - separately serialized gear (ACOGs, Aimpoints, etc.) that can
   be assigned to a weapon, also addable in batch the same way. A weapon's
   currently assigned optic(s) show up on the Weapons screen and in its
-  History.
+  History. Each sign-out also records the optic that went out with the
+  weapon, so Sign In can remind you to check for it, and History still shows
+  it if the optic is later moved to another weapon or deleted.
 - **Personnel** - the roster of people who can sign equipment out (name,
   rank, section). Independent from armorer login accounts. If someone's
   not in the roster yet (e.g. signing out a few dozen weapons before it's

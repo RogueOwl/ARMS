@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS signouts (
     signed_in_by INTEGER REFERENCES users(id),
     condition_out TEXT,
     condition_in TEXT,
-    notes TEXT
+    notes TEXT,
+    optics TEXT
 );
 
 CREATE TABLE IF NOT EXISTS service_records (
@@ -178,6 +180,12 @@ def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
         for old, new in renames.items():
             if old in columns:
                 conn.execute(f"ALTER TABLE signouts RENAME COLUMN {old} TO {new}")
+
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(signouts)")}
+    if columns and "optics" not in columns:
+        # Left NULL ("not recorded") on existing sign-outs: which optic is on
+        # the weapon today doesn't say which one went out with it back then.
+        conn.execute("ALTER TABLE signouts ADD COLUMN optics TEXT")
 
     conn.commit()
 
@@ -485,15 +493,33 @@ def open_signout(
     conn, item_id: int, personnel_id: int, signed_out_by: int, signed_out_at: str,
     expected_return_at: str | None, condition_out: str, notes: str,
 ) -> int:
+    """Also records the optics assigned to the weapon right now, as a copy of
+    their type and serial, so that reassigning, editing or deleting an optic
+    later doesn't change what the sign-out says went out."""
+    optics = json.dumps(
+        [[o["optic_type"], o["serial_number"]] for o in get_optics_for_item(conn, item_id)]
+    )
     cur = conn.execute(
         """INSERT INTO signouts
-           (item_id, personnel_id, signed_out_by, signed_out_at, expected_return_at, condition_out, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (item_id, personnel_id, signed_out_by, signed_out_at, expected_return_at, condition_out, notes),
+           (item_id, personnel_id, signed_out_by, signed_out_at, expected_return_at, condition_out, notes, optics)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (item_id, personnel_id, signed_out_by, signed_out_at, expected_return_at, condition_out, notes, optics),
     )
     set_weapon_status(conn, item_id, "signed_out")
     conn.commit()
     return cur.lastrowid
+
+
+def describe_signout_optics(optics: str | None) -> str:
+    """A sign-out's `optics` as text: "" if it went out without one, or "not
+    recorded" for sign-outs from before ARMS kept track."""
+    if optics is None:
+        return "not recorded"
+    return ", ".join(f"{optic_type} {serial}" for optic_type, serial in json.loads(optics))
+
+
+def get_signout(conn, signout_id: int):
+    return conn.execute("SELECT * FROM signouts WHERE id = ?", (signout_id,)).fetchone()
 
 
 def get_open_signout_for_item(conn, item_id: int):

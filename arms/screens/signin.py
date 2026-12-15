@@ -26,7 +26,7 @@ class SignInScreen(Screen):
                 "return. Type 'overdue' to list only late ones.",
                 classes="stats",
             )
-            yield FilterInput("signouts_table", "Filter by stock #, serial, or personnel name...")
+            yield FilterInput("signouts_table", "Filter by stock #, serial, optic, or personnel name...")
             yield CheckableDataTable(id="signouts_table", cursor_type="row")
             with Vertical(classes="form-box"):
                 yield Input(placeholder="Signed in on (YYYY-MM-DD)", id="signed_in_at")
@@ -47,7 +47,7 @@ class SignInScreen(Screen):
 
     def on_mount(self) -> None:
         table = self.query_one("#signouts_table", CheckableDataTable)
-        table.add_columns("Sel", "Stock #", "Serial", "Due", "Nomenclature", "Personnel", "Signed Out At")
+        table.add_columns("Sel", "Stock #", "Serial", "Due", "Nomenclature", "Personnel", "Optic", "Signed Out At")
         self.query_one("#signed_in_at", Input).value = db.now_str()
         # Hidden (not just disabled) until "Send to maintenance" is checked -
         # it's only ever relevant then, and the form is tall enough already
@@ -72,11 +72,12 @@ class SignInScreen(Screen):
             due = escape(s["expected_return_at"] or "")
             if db.is_overdue(s["expected_return_at"]):
                 due += " OVERDUE"
+            optics = db.describe_signout_optics(s["optics"])
             cells = (
                 "", s["stock_number"], s["serial_number"], due, s["nomenclature"],
-                personnel_display, s["signed_out_at"],
+                personnel_display, escape(optics), s["signed_out_at"],
             )
-            search = " ".join((s["stock_number"], s["serial_number"], s["nomenclature"], personnel_display, due))
+            search = " ".join((s["stock_number"], s["serial_number"], s["nomenclature"], personnel_display, due, optics))
             rows.append((cells, str(s["id"]), search))
         table.load_rows(rows)
 
@@ -116,7 +117,11 @@ class SignInScreen(Screen):
 
         # Batch = one close_signout() per selected row with the shared form
         # values, same UI-layer loop convention as the Maintenance modals.
+        optics = []
         for signout_id in signout_ids:
+            recorded = db.get_signout(self.app.conn, signout_id)["optics"]
+            if recorded is not None:
+                optics.append(db.describe_signout_optics(recorded))
             item_id = db.close_signout(
                 self.app.conn, signout_id, self.app.current_user["id"], signed_in_at,
                 condition_in, notes,
@@ -131,7 +136,10 @@ class SignInScreen(Screen):
                 )
 
         count = len(signout_ids)
-        self.app.notify(f"Signed in {count} weapon{'s' if count != 1 else ''}.")
+        message = f"Signed in {count} weapon{'s' if count != 1 else ''}."
+        if any(optics):
+            message += f" Check for: {', '.join(filter(None, optics))}."
+        self.app.notify(message, timeout=10 if any(optics) else None, markup=False)
         error.update("")
         self._reload()
         self.query_one("#signed_in_at", Input).value = db.now_str()
