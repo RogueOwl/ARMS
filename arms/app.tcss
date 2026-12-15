@@ -33,6 +33,7 @@ Screen {
 
 /* Print-system messages can run longer than one line. */
 #print_error {
+    width: 100%;
     height: auto;
     min-height: 1;
     max-height: 3;
@@ -94,6 +95,21 @@ Input.filter {
 
 .actions Button {
     margin-right: 1;
+}
+
+/* Five fields deep: no gaps, so the buttons still fit on an 80x24 terminal. */
+#add_printer_form {
+    max-height: 100%;
+    padding: 0 2;
+}
+
+#add_printer_form Input, #add_printer_form Select {
+    margin-bottom: 0;
+}
+
+#driver_suggestions {
+    height: auto;
+    max-height: 6;
 }
 
 #personnel_suggestions {

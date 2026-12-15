@@ -110,9 +110,19 @@ Like a sort, a filter rebuild moves rows to new positions. So `MaintenanceScreen
 `MALScreen`'s "Print / PDF..." opens `PrintMALModal`, which either pipes the PDF to a printer or saves it. It always covers every weapon, ignoring the screen's filter and sort. It uses three modules:
 - `arms/mal_report.py`: `mal_groups(conn)` does the grouping and ordering, `build_mal_pdf(conn)` the page layout. Weapons are grouped by nomenclature (ignoring case/spacing, so there's no nomenclature column), and both groups and stock numbers use a natural sort (`R2` before `R10`, `M4` before `M17`), unlike the plain text `ORDER BY` in `db.py`. A weapon with several optics gets one line per optic. Long values wrap and are never truncated, since this is an accountability document.
 - `arms/pdf.py`: a small hand-written, stdlib-only PDF writer (same no-new-dependency reasoning as `auth.py`). It uses the built-in Helvetica fonts, so only Windows-1252 characters can be drawn; anything else loses its accent or prints as `?`.
-- `arms/printing.py`: wraps CUPS's `lpstat`/`lp`. These block, so the modal calls them through `asyncio.to_thread`, and the PDF is built on the main thread first because the sqlite connection can't cross threads. CUPS is an optional dependency in every package (`Recommends`/`optdepends`); without it only Save PDF works.
+- `arms/printing.py`: wraps CUPS's command-line tools (also used by the Printers screen, below). These block, so the modal calls them through `asyncio.to_thread`, and the PDF is built on the main thread first because the sqlite connection can't cross threads. CUPS is an optional dependency in every package (`Recommends`/`optdepends`); without it only Save PDF works.
 
 Saving never overwrites an existing file (`open("xb")`). Any test that prints must use `_fake_cups()` from `tests/test_smoke.py`, so it can't queue a job on a real printer.
+
+## Printers screen
+
+`PrintersScreen` (`arms/screens/printers.py`, from the Dashboard) is a front end to CUPS. ARMS stores no printer settings itself, and CUPS decides by Linux account who may change printers, so there's no ARMS-admin check. All commands are in `arms/printing.py`, and the screen calls them through `asyncio.to_thread`. These behaviors were confirmed against real CUPS in a container:
+- `_run()` starts every command in a new session, so it has no controlling terminal. Otherwise a CUPS tool can prompt for a password on `/dev/tty`, over the TUI. It also appends `/usr/sbin` to `PATH`, because Debian keeps `lpadmin`/`lpinfo` there and leaves it off normal users' `PATH`.
+- `lpadmin -m everywhere` (driverless) exits with an error if the printer is unreachable, but still leaves a broken queue behind. `add_printer()` removes it. `lpadmin -p` also silently modifies an existing printer, so `add_printer()` checks for the name first. Without that check, the cleanup could delete a working printer.
+- The default is set with `lpoptions -d` (per Linux account), not `lpadmin -d`. It needs no special rights, and an account's own default overrides the system one anyway.
+- A printer with no URI in `lpstat -v` was found on the network by CUPS itself and can't be removed.
+
+`_fake_cups()` has to stub *every* CUPS command `printing.py` uses. Anything missing falls through to the real one and could reconfigure the developer's printers. To check changes against real CUPS, use a `debian:stable` container with `cups`, `cups-ipp-utils` (its `ippeveprinter` simulates a driverless printer) and `avahi-daemon`, never the host.
 
 ## Auth
 

@@ -1428,12 +1428,14 @@ async def _run_dashboard_arrow_key_navigation():
                 ("right", "signout"),
                 ("down", "mal"),
                 ("right", "personnel"),
+                ("right", "armorers"),
                 ("down", "logout"),     # short last row: lands on its last button
                 ("down", "logout"),     # already on last row: no-op
-                ("left", "branding"),
-                ("up", "optics"),
-                ("up", "weapons"),
-                ("up", "weapons"),      # top row: no-op
+                ("left", "printers"),
+                ("up", "mal"),
+                ("up", "signout"),
+                ("up", "signout"),      # top row: no-op
+                ("left", "weapons"),
                 ("left", "weapons"),    # first button: no-op
             ]
             for key, button_id in expected:
@@ -1662,15 +1664,44 @@ async def _run_merge_personnel():
 
 @contextlib.contextmanager
 def _fake_cups(folder: Path):
-    """Puts stand-in lp/lpstat commands first on PATH. Every print test must
-    use this, or it could queue a job on a real printer. `lp` stores its
-    arguments and the job in `folder`, or fails if `folder`/fail exists."""
+    """Puts stand-in CUPS commands first on PATH. Every test that prints or
+    opens the Printers screen must use this, or it could queue a job on - or
+    reconfigure - a real printer. So if printing.py starts using another
+    command, add it here too. State lives in `folder`: `printers` (one
+    "NAME URI" per line), `default` and `paused`. `lp` stores its arguments
+    and the job, or fails if `folder`/fail exists; `lpadmin` logs its
+    arguments, and fails (leaving a broken queue, like the real one) for an
+    address containing "unreachable"."""
+    (folder / "printers").write_text(
+        "Office_Laser ipp://office.local/ipp/print\nArms_Room ipp://[fe80::1]/ipp/print\n"
+    )
+    (folder / "default").write_text("Arms_Room")
+    (folder / "paused").write_text("Office_Laser")
     scripts = {
-        "lpstat": 'case "$1" in\n'
-        "-e) printf 'Office_Laser\\nArms_Room\\n' ;;\n"
-        "-d) echo 'system default destination: Arms_Room' ;;\nesac\n",
+        "lpstat": f'cd "{folder}"\ncase "$1" in\n'
+        "-r) echo 'scheduler is running' ;;\n"
+        "-e) cut -d' ' -f1 printers ;;\n"
+        '-d) echo "system default destination: $(cat default)" ;;\n'
+        '-v) while read -r n u; do echo "device for $n: $u"; done < printers ;;\n'
+        '-p) while read -r n u; do if [ "$n" = "$(cat paused)" ]; then\n'
+        'echo "printer $n disabled since now -"; echo "	Paused"\n'
+        'else echo "printer $n is idle.  enabled since now"; fi; done < printers ;;\nesac\n',
         "lp": f'if [ -e "{folder}/fail" ]; then echo "lp: [bad] printer" >&2; exit 1; fi\n'
         f'echo "$@" > "{folder}/args"\ncat > "{folder}/job.pdf"\n',
+        "lpadmin": f'cd "{folder}"\necho "$@" >> lpadmin_log\n'
+        'if [ "$1" = -x ]; then grep -v "^$2 " printers > new; mv new printers; exit 0; fi\n'
+        'echo "$2 $4" >> printers\n'
+        'case "$4" in *unreachable*)\n'
+        'echo "lpadmin: Printer drivers are deprecated and will stop working." >&2\n'
+        'echo "lpadmin: Unable to connect to [unreachable]" >&2; exit 1 ;; esac\n',
+        "lpoptions": f'printf %s "$2" > "{folder}/default"\n',
+        "cupsenable": f': > "{folder}/paused"\n',
+        "lpinfo": 'if [ "$1" = -m ]; then\n'
+        'echo "everywhere IPP Everywhere"; echo "acme/1.ppd Acme Laser 100"\n'
+        'echo "acme/2.ppd Acme Laser 200"; echo "other.ppd Other Jet"; exit; fi\n'
+        "printf 'Device: uri = ipp\\n\\tclass = network\\n\\tmake-and-model = Unknown\\n'\n"
+        "printf 'Device: uri = usb://Acme/Laser?serial=1\\n\\tclass = direct\\n'\n"
+        "printf '\\tmake-and-model = Acme Laser [USB]\\n'\n",
     }
     for name, body in scripts.items():
         (folder / name).write_text("#!/bin/sh\n" + body)
@@ -1755,6 +1786,137 @@ async def _run_print_mal(cups: Path):
             assert app.screen is mal_screen, "printing should close the dialog"
             assert (cups / "args").read_text().startswith("-d Arms_Room ")
             assert (cups / "job.pdf").read_bytes() == data
+
+
+def test_printers_screen():
+    with _redirected_banner_path(), tempfile.TemporaryDirectory() as cups:
+        with _fake_cups(Path(cups)):
+            asyncio.run(_run_printers_screen(Path(cups)))
+
+
+async def _run_printers_screen(cups: Path):
+    """Add, default, test, resume and remove printers, on an 80x24 terminal."""
+
+    async def settle():
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+    async def press(button_id):
+        await _press(app, pilot, button_id)
+        await settle()
+
+    def rows():
+        table = screen.query_one("#printers_table", DataTable)
+        return [table.get_row_at(i) for i in range(table.row_count)]
+
+    def error():
+        return str(app.screen.query_one("#print_error", Label).render())
+
+    def select_row(name):
+        table = screen.query_one("#printers_table", DataTable)
+        table.move_cursor(row=table.get_row_index(name))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            await press("printers")
+            screen = app.screen
+            assert [row[:3] for row in rows()] == [
+                ["Office_Laser", "", "Paused"], ["Arms_Room", "Yes", "Ready"],
+            ]  # fmt: skip
+            table = screen.query_one("#printers_table", DataTable)
+            assert "[fe80::1]" in str(table._get_row_renderables(1).cells[3])
+
+            # The selected printer is resumed, made default, then tested.
+            await press("resume")
+            assert rows()[0][2] == "Ready"
+            await press("resume")
+            assert "isn't paused" in error()
+            await press("set_default")
+            assert [row[1] for row in rows()] == ["Yes", ""]
+            await press("test_page")
+            assert (cups / "args").read_text().startswith("-d Office_Laser ")
+            assert (cups / "job.pdf").read_bytes().startswith(b"%PDF-")
+
+            # Add: everything fits, and bad input never reaches lpadmin.
+            await press("add")
+            for button in app.screen.query(Button):
+                assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+            address = app.screen.query_one("#address", Input)
+            name = app.screen.query_one("#name", Input)
+            driver = app.screen.query_one("#driver", Input)
+            await press("add")
+            assert "address" in error()
+            address.value = "10.0.0.5"
+            for bad, message in (
+                ("", "Enter a name"), ("-x", "Use only"), ("two words", "Use only"),
+                ("arms_room", "already a printer"),
+            ):  # fmt: skip
+                name.value = bad
+                await press("add")
+                assert message in error(), (bad, error())
+            assert not (cups / "lpadmin_log").exists()
+
+            # Long messages wrap rather than being cut off, with the buttons still visible.
+            label = app.screen.query_one("#print_error", Label)
+            label.update("word " * 28)
+            await settle()
+            assert label.region.height == 3
+            for button in app.screen.query(Button):
+                assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+
+            # A failed add shows the real reason and leaves no queue behind.
+            name.value = "Broken"
+            address.value = "unreachable"
+            await press("add")
+            assert error() == "lpadmin: Unable to connect to [unreachable]"
+            assert "Broken" not in (cups / "printers").read_text()
+
+            # A found USB printer fills in the address, and needs a driver.
+            device = app.screen.query_one("#device", Select)
+            device.value = "usb://Acme/Laser?serial=1"
+            await settle()
+            assert address.value == "usb://Acme/Laser?serial=1"
+            name.value = "USB_Laser"
+            await press("add")
+            assert "needs a driver" in error()
+            driver.focus()
+            await pilot.press(*"laser")
+            await settle()
+            await press("add")
+            assert "Pick a driver" in error()
+            driver.focus()
+            await pilot.press("down", "down", "enter")
+            await settle()
+            assert driver.value == "Acme Laser 200"
+            assert app.focused is driver
+            (cups / "lpadmin_log").unlink()
+            await press("add")
+            assert app.screen is screen, "adding should close the dialog"
+            assert (cups / "lpadmin_log").read_text() == (
+                "-p USB_Laser -v usb://Acme/Laser?serial=1 -m acme/2.ppd "
+                "-o printer-error-policy=retry-job -E\n"
+            )
+            assert [row[0] for row in rows()] == ["Office_Laser", "Arms_Room", "USB_Laser"]
+
+            # A plain IP address is set up without a driver.
+            await press("add")
+            app.screen.query_one("#address", Input).value = "10.0.0.5"
+            app.screen.query_one("#name", Input).value = "Network"
+            await press("add")
+            assert "-v ipp://10.0.0.5/ipp/print -m everywhere" in (cups / "lpadmin_log").read_text()
+
+            # Remove asks first.
+            select_row("USB_Laser")
+            await press("remove")
+            await press("cancel")
+            assert len(rows()) == 4
+            await press("remove")
+            await press("confirm")
+            assert [row[0] for row in rows()] == ["Office_Laser", "Arms_Room", "Network"]
 
 
 def _add_user(conn) -> str:

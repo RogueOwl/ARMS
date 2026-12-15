@@ -101,7 +101,7 @@ class PrintMALModal(ModalScreen[bool]):
         printers, default = await asyncio.to_thread(printing.list_printers)
         select = self.query_one("#printer", Select)
         if not printers:
-            select.prompt = "No printers found (is CUPS set up?)"
+            select.prompt = "No printers - add one on the Printers screen"
             return
         select.prompt = "Select printer"
         select.set_options([(name, name) for name in printers])

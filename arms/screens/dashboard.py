@@ -34,6 +34,7 @@ class DashboardScreen(Screen):
                 yield Button("Personnel", id="personnel")
                 yield Button("Armorers", id="armorers")
                 yield Button("Branding", id="branding")
+                yield Button("Printers", id="printers")
                 yield Button("Log Out", id="logout", variant="error")
         yield Footer()
 
@@ -96,6 +97,7 @@ class DashboardScreen(Screen):
         from arms.screens.maintenance import MaintenanceScreen
         from arms.screens.optics import OpticsScreen
         from arms.screens.personnel import PersonnelScreen
+        from arms.screens.printers import PrintersScreen
         from arms.screens.signin import SignInScreen
         from arms.screens.signout import SignOutScreen
         from arms.screens.weapons import WeaponsScreen
@@ -110,6 +112,7 @@ class DashboardScreen(Screen):
             "personnel": PersonnelScreen,
             "armorers": ArmorersScreen,
             "branding": BrandingScreen,
+            "printers": PrintersScreen,
         }
         screen_cls = screens.get(button_id)
         if screen_cls is not None:

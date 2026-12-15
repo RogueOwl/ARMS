@@ -158,6 +158,14 @@ point every login at the same database file so history stays consistent.
   printing uses CUPS (the `lp` command, from `cups-client` on
   Debian/Fedora or `cups` on Arch) and offers whichever printers are set
   up there; saving a PDF needs nothing extra.
+- **Printers** - add, remove and test printers, resume a paused one, and
+  pick the default. **Add...** lists printers it finds on USB and the
+  network, or takes an IP address. Most network printers need no driver; for
+  others, type the model and pick a driver. These are the computer's own
+  CUPS printers, so other programs see them too. This needs the full `cups`
+  package with its service running, and a Linux account in the `lpadmin`
+  group (Debian) or `wheel` (Fedora, Arch) to add, remove or resume. Any
+  account can set its own default and print a test page.
 - **History** - the full sign-out and service timeline for a single
   weapon, for accountability and audits.
 
@@ -176,8 +184,8 @@ The codebase is organized as:
 - `arms/branding.py` - the login/bootstrap ASCII art banner
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
-- `arms/printing.py` - listing printers and printing through CUPS
+- `arms/printing.py` - printing and printer setup through CUPS
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
   signout, signin, maintenance, optics, personnel, armorers, branding,
-  history)
+  printers, history)
