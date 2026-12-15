@@ -163,11 +163,13 @@ point every login at the same database file so history stays consistent.
   description, who performed the work, and resolution notes. The
   opened/closed dates are likewise pre-filled but editable. Both lists -
   weapons in the arms room (for sending to maintenance) and open service
-  records (for returning to service) - support the same batch
-  multi-select: hold Shift and use Up/Down or PageUp/PageDown to extend
-  the selection over several at once (marked with a `*`), then Send to
-  Maintenance or Return to Service - the same description/performed-by
-  or resolution applies to all of them.
+  records (for returning to service) - can be acted on in batches: press
+  Space (or click) to select each one, or hold Shift with Up/Down or
+  PageUp/PageDown to select a range. Selected rows are marked with a `*` and
+  stay selected while you filter or sort, and the button shows how many
+  there are. The same description/performed-by or resolution applies to all
+  of them. With nothing selected, the highlighted row is used. Sign In
+  works the same way.
 - **MAL** - the Master Authorization List: who each weapon is assigned to.
   **Print / PDF...** on that screen prints the whole list, or saves it as a
   PDF to print later. Weapons are grouped by name and listed by stock
@@ -178,7 +180,7 @@ point every login at the same database file so history stays consistent.
 - **DA 2062s** - prints hand receipts (DA Form 2062) in batches, one per
   weapon. Tick the weapons, set what goes in the FROM box, and add any
   additional items, such as a sling, bipod, or magazines, each with its own
-  quantity and UI. Each form lists the weapon and its serial, then its optic
+  quantity and UI. Each form lists the weapon, its serial and stock number, then its optic
   and serial if one is assigned, then the ticked additional items. FROM and
   the items are remembered. TO is left blank to write in, as are ARC, CIIC
   and columns A-F. **Material Numbers...** optionally sets the NSN for each

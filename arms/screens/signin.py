@@ -11,8 +11,8 @@ from textual.widgets import Button, Footer, Header, Input, Label, Static, Switch
 
 from arms import db
 from arms.screens.personnel import format_personnel_display
-from arms.selectable import SelectableDataTable
-from arms.sortable import FilterInput, SortableDataTable
+from arms.selectable import CheckableDataTable, show_count
+from arms.sortable import FilterInput
 
 
 class SignInScreen(Screen):
@@ -22,12 +22,12 @@ class SignInScreen(Screen):
         yield Header()
         with VerticalScroll(classes="panel"):
             yield Static(
-                "Select a signed-out weapon below (Shift+Up/Down or Shift+PageUp/PageDown "
-                "to select several), then record its return. Type 'overdue' to list only late ones.",
+                "Highlight a signed-out weapon, or select several with Space, then record the "
+                "return. Type 'overdue' to list only late ones.",
                 classes="stats",
             )
             yield FilterInput("signouts_table", "Filter by stock #, serial, or personnel name...")
-            yield SelectableDataTable(id="signouts_table", cursor_type="row")
+            yield CheckableDataTable(id="signouts_table", cursor_type="row")
             with Vertical(classes="form-box"):
                 yield Input(placeholder="Signed in on (YYYY-MM-DD)", id="signed_in_at")
                 yield Input(placeholder="Condition at sign-in", id="condition_in")
@@ -46,7 +46,7 @@ class SignInScreen(Screen):
         yield Footer()
 
     def on_mount(self) -> None:
-        table = self.query_one("#signouts_table", SelectableDataTable)
+        table = self.query_one("#signouts_table", CheckableDataTable)
         table.add_columns("Sel", "Stock #", "Serial", "Due", "Nomenclature", "Personnel", "Signed Out At")
         self.query_one("#signed_in_at", Input).value = db.now_str()
         # Hidden (not just disabled) until "Send to maintenance" is checked -
@@ -54,15 +54,15 @@ class SignInScreen(Screen):
         # without carrying its height in the common case where it isn't used.
         self.query_one("#maintenance_description", Input).display = False
         self._reload()
-        # Shift+ selection bindings only fire while the table has focus.
+        # Space and Shift+ only select while the table has focus.
         table.focus()
 
     def on_screen_resume(self) -> None:
         self._reload()
-        self.query_one("#signouts_table", SelectableDataTable).focus()
+        self.query_one("#signouts_table", CheckableDataTable).focus()
 
     def _reload(self) -> None:
-        table = self.query_one("#signouts_table", SelectableDataTable)
+        table = self.query_one("#signouts_table", CheckableDataTable)
         rows = []
         for s in db.list_open_signouts(self.app.conn):
             personnel_display = format_personnel_display(
@@ -79,24 +79,9 @@ class SignInScreen(Screen):
             search = " ".join((s["stock_number"], s["serial_number"], s["nomenclature"], personnel_display, due))
             rows.append((cells, str(s["id"]), search))
         table.load_rows(rows)
-        table.reset_selection(0)
-        table.render_markers()
 
-    def on_selectable_data_table_selection_changed(
-        self, event: SelectableDataTable.SelectionChanged
-    ) -> None:
-        event.data_table.render_markers()
-
-    def on_sortable_data_table_sorted(self, event: SortableDataTable.Sorted) -> None:
-        # Selection is position-based, so a resort leaves it pointing at
-        # different rows - collapse it, same as MaintenanceScreen.
-        event.data_table.reset_selection(0)
-        event.data_table.render_markers()
-
-    def on_sortable_data_table_filtered(self, event: SortableDataTable.Filtered) -> None:
-        table = event.data_table
-        table.reset_selection(table.cursor_row)
-        table.render_markers()
+    def on_checkable_data_table_checked_changed(self, event: CheckableDataTable.CheckedChanged) -> None:
+        show_count(self.query_one("#signin", Button), "Sign In", len(event.data_table.checked))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":
@@ -113,7 +98,7 @@ class SignInScreen(Screen):
             description.value = ""
 
     def _do_signin(self) -> None:
-        signout_ids = self.query_one("#signouts_table", SelectableDataTable).selected_ids()
+        signout_ids = self.query_one("#signouts_table", CheckableDataTable).selected_ids()
         error = self.query_one("#error", Label)
         if not signout_ids:
             error.update("Select a signed-out weapon to sign in.")

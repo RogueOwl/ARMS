@@ -72,12 +72,15 @@ def hand_receipts(conn, weapon_ids: set[int]) -> list[list[Item]]:
     weapons = [w for w in db.list_weapons(conn) if w["id"] in weapon_ids]
     weapons.sort(key=lambda w: (natural_key(w["stock_number"]), natural_key(w["serial_number"])))
 
-    def serialized(name: str, serial: str) -> Item:
-        return Item(f"{name}, SN {serial}", numbers.get(db.item_type_key(name), ""))
+    def serialized(name: str, serial: str, stock_number: str = "") -> Item:
+        description = f"{name}, SN: {serial}"
+        if stock_number:  # blank on weapons from very old databases
+            description += f", Stock #: {stock_number}"
+        return Item(description, numbers.get(db.item_type_key(name), ""))
 
     return [
         [
-            serialized(weapon["nomenclature"], weapon["serial_number"]),
+            serialized(weapon["nomenclature"], weapon["serial_number"], weapon["stock_number"]),
             *(serialized(o["optic_type"], o["serial_number"]) for o in db.get_optics_for_item(conn, weapon["id"])),
             *extras,
         ]

@@ -221,8 +221,8 @@ async def _run_smoke():
             assert mweapons_table.row_count == 2
             assert str(mweapons_table.get_cell_at((0, 1))) == "R005", \
                 "maintenance weapon list should show stock number, not the internal id"
-            assert str(mweapons_table.get_cell_at((0, 0))) == "*", \
-                "the default single-row selection should be marked"
+            assert str(mweapons_table.get_cell_at((0, 0))) == "", \
+                "nothing should be ticked by default"
             assert str(mweapons_table.get_cell_at((1, 0))) == "", \
                 "the unselected row should not be marked"
             await pilot.click("#send")
@@ -237,8 +237,8 @@ async def _run_smoke():
             assert service_table.row_count == 1, f"expected 1 open service record, got {service_table.row_count}"
             assert str(service_table.get_cell_at((0, 1))) == "R005", \
                 "open service record list should show stock number, not the internal id"
-            assert str(service_table.get_cell_at((0, 0))) == "*", \
-                "the default single-row selection should be marked"
+            assert str(service_table.get_cell_at((0, 0))) == "", \
+                "nothing should be ticked by default"
 
             await pilot.click("#return")
             await pilot.pause()
@@ -349,7 +349,7 @@ def test_maintenance_batch_select():
 
 
 async def _run_maintenance_batch_select():
-    """Dedicated test for Shift+Up/Down/PageUp/PageDown range-selecting
+    """Dedicated test for ticking (Space) and range-ticking (Shift+Up/Down)
     several weapons on the Maintenance screen and sending them to
     maintenance together in one batch."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -379,8 +379,8 @@ async def _run_maintenance_batch_select():
             table = app.screen.query_one("#weapons_table", DataTable)
             assert table.row_count == 3, f"expected 3 weapons, got {table.row_count}"
 
-            # Default: only the cursor's row (0) is selected.
-            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "", ""]
+            # Nothing is ticked to start with.
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["", "", ""]
 
             # Shift+Down twice extends the selection down to cover all 3 rows.
             await pilot.press("shift+down")
@@ -396,20 +396,25 @@ async def _run_maintenance_batch_select():
             assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "*", ""], \
                 "shift+up should shrink the selection back toward the anchor"
 
-            # Plain (non-shift) movement collapses the selection to a single row.
-            await pilot.press("down")
+            # Plain movement keeps the ticks; Space unticks and ticks one row.
+            await pilot.press("up", "down", "down")
             await pilot.pause()
-            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["", "", "*"], \
-                "plain movement should collapse the selection to just the new cursor row"
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "*", ""]
+            button = app.screen.query_one("#send", Button)
+            assert str(button.label) == "Send to Maintenance (2)"
+            assert button.content_region.width >= len(str(button.label)), "the count is cut off"
+            await pilot.press("up", "space", "down", "space")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "", "*"]
+            # A new range adds to what was ticked, and shrinking it back leaves that alone.
+            await pilot.press("up", "shift+down", "shift+up")
+            await pilot.pause()
+            assert [str(table.get_cell_at((r, 0))) for r in range(3)] == ["*", "*", "*"]
 
             assert [str(table.get_cell_at((r, 4))) for r in range(3)] == ["", "", ""], \
                 "weapons never sent to maintenance should show a blank Last Maintenance"
 
-            # Re-select all three and send them to maintenance together.
-            table.reset_selection(0)
-            await pilot.pause()
-            await pilot.press("shift+down")
-            await pilot.press("shift+down")
+            # Send all three to maintenance together.
             await pilot.pause()
             await pilot.click("#send")
             await pilot.pause()
@@ -501,7 +506,7 @@ async def _run_maintenance_batch_select_survives_header_sort():
             # Select the first two rows as now displayed (ZZZ-1, ZZZ-2) and
             # send them to maintenance.
             table.focus()
-            table.reset_selection(0)
+            table.move_cursor(row=0)
             await pilot.pause()
             await pilot.press("shift+down")
             await pilot.pause()
@@ -562,7 +567,7 @@ async def _run_maintenance_batch_select_survives_keyboard_sort():
             assert [str(table.get_cell_at((r, 2))) for r in range(3)] == ["ZZZ-1", "ZZZ-2", "ZZZ-3"], \
                 "']' pressed twice should land on and sort by the Serial column"
 
-            table.reset_selection(0)
+            table.move_cursor(row=0)
             await pilot.pause()
             await pilot.press("shift+down")
             await pilot.pause()
@@ -1396,7 +1401,7 @@ async def _run_filter_boxes_filter_tables_as_you_type():
             await pilot.press("z", "z")
             await pilot.pause()
             assert str(mtable.get_cell_at((0, 2))) == "ZZ-300" and mtable.row_count == 1
-            assert mtable.selected_rows == {0}
+            assert not mtable.checked, "with nothing ticked, the highlighted row is sent"
             await pilot.click("#send")
             await pilot.pause()
             app.screen.query_one("#description", Input).value = "cleaning"
@@ -1454,7 +1459,7 @@ def test_sign_in_batch_select():
 
 
 async def _run_sign_in_batch_select():
-    """Sign In uses the same Shift+ range multi-select as Maintenance: the
+    """Sign In uses the same multi-select as Maintenance: the
     selected weapons are all signed in with the shared form values, and
     a resort first must not send the wrong rows."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -1485,22 +1490,24 @@ async def _run_sign_in_batch_select():
             def serial_at(r):
                 return str(table.get_cell_at((r, 2)))
 
-            assert marks() == ["*", "", "", ""]
-            await pilot.press("shift+down", "shift+down")
+            assert marks() == ["", "", "", ""]
+            button = app.screen.query_one("#signin", Button)
+            assert str(button.label) == "Sign In"
+            await pilot.press("down", "down", "space", "down", "space")
             await pilot.pause()
-            assert marks() == ["*", "*", "*", ""]
+            assert marks() == ["", "", "*", "*"]
 
-            # Resort by serial descending: selection collapses to row 0
-            # rather than silently pointing at different weapons.
+            # Resort by serial descending: the ticks stay with their weapons,
+            # and filtering them out of view doesn't lose them.
             await pilot.press("]", "]", "r")
             await pilot.pause()
             assert serial_at(0) == "SSN-4"
-            assert marks() == ["*", "", "", ""]
-
-            # Select the top two (SSN-4, SSN-3) and sign them in to maintenance.
-            await pilot.press("shift+down")
-            await pilot.pause()
             assert marks() == ["*", "*", "", ""]
+            table.set_filter("SSN-1")
+            await pilot.pause()
+            assert marks() == [""] and str(button.label) == "Sign In (2)"
+
+            # Sign the two in (SSN-4, SSN-3), to maintenance.
             app.screen.query_one("#signed_in_at", Input).value = "2026-01-05"
             app.screen.query_one("#condition_in", Input).value = "dirty"
             app.screen.query_one("#send_to_maintenance").value = True
@@ -1511,7 +1518,9 @@ async def _run_sign_in_batch_select():
 
             still_out = sorted(s["serial_number"] for s in _db.list_open_signouts(conn))
             assert still_out == ["SSN-1", "SSN-2"], still_out
-            assert table.row_count == 2 and marks() == ["*", ""]
+            table.set_filter("")
+            assert table.row_count == 2 and marks() == ["", ""]
+            assert str(button.label) == "Sign In"
             for serial in ("SSN-3", "SSN-4"):
                 weapon = _db.get_weapon_by_serial(conn, serial)
                 assert weapon["status"] == "in_maintenance"
@@ -2180,10 +2189,10 @@ async def _run_hand_receipts(cups: Path):
             sling = (b"(Sling)", b"(EA)", b"(1)", b"(Magazine [30 rd])", b"(SE)", b"(7)")
             order(
                 data,
-                b"(HHC Arms Room)", b"(M17 Pistol, SN SN-P1)", b"(1)", b"(EA)", b"(1)", *sling,
-                b"(m4 carbine, SN SN-R2)", b"(1)", b"(EA)", b"(1)",
-                b"(ACOG \\(4x\\), SN ACOG-1)", b"(2)", b"(EA)", b"(1)", *sling,
-                b"(M4 Carbine, SN SN-R10)", *sling,
+                b"(HHC Arms Room)", b"(M17 Pistol, SN: SN-P1, Stock #: P1)", b"(1)", b"(EA)", b"(1)", *sling,
+                b"(m4 carbine, SN: SN-R2, Stock #: R2)", b"(1)", b"(EA)", b"(1)",
+                b"(ACOG \\(4x\\), SN: ACOG-1)", b"(2)", b"(EA)", b"(1)", *sling,
+                b"(M4 Carbine, SN: SN-R10, Stock #: R10)", *sling,
             )  # fmt: skip
 
             # Printing is one-sided, so forms never share a sheet.

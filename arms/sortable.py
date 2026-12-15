@@ -15,9 +15,7 @@ land on the same column twice in a row, so reversing needs its own key.
 
 Both the header-click path and all three keyboard bindings funnel through
 _sort_by_column(), which posts Sorted() afterward so a screen can react the
-same way regardless of which path triggered the sort - see MaintenanceScreen
-(resets a position-based selection that a resort would otherwise leave
-pointing at the wrong rows) and SignOutScreen (re-syncs its MAL auto-fill to
+same way regardless of which path triggered the sort - see SignOutScreen (re-syncs its MAL auto-fill to
 whichever weapon ends up under the cursor after the table reorders).
 
 The sorted column's header grows a "▲"/"▼" suffix (via _refresh_header_labels)

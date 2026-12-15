@@ -8,8 +8,8 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Header, Input, Label, Static
 
 from arms import db
-from arms.selectable import SelectableDataTable
-from arms.sortable import FilterInput, SortableDataTable
+from arms.selectable import CheckableDataTable, show_count
+from arms.sortable import FilterInput
 
 
 class OpenServiceModal(ModalScreen[bool]):
@@ -108,50 +108,46 @@ class MaintenanceScreen(Screen):
         yield Header()
         with VerticalScroll(classes="panel"):
             yield Static(
-                "Weapons in arms room (Shift+Up/Down or Shift+PageUp/PageDown to "
-                "select several, then send to maintenance together):",
+                "Weapons in arms room (Space selects several, to send together):",
                 classes="stats",
             )
             yield FilterInput("weapons_table", "Filter by stock #, serial, or nomenclature...")
-            yield SelectableDataTable(id="weapons_table", cursor_type="row")
+            yield CheckableDataTable(id="weapons_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Send to Maintenance", id="send", variant="primary")
 
             yield Static(
-                "Open service records (Shift+Up/Down or Shift+PageUp/PageDown to "
-                "select several, then return them to service together):",
+                "Open service records (Space selects several, to return together):",
                 classes="stats",
             )
             yield FilterInput("service_table", "Filter by stock #, serial, or nomenclature...")
-            yield SelectableDataTable(id="service_table", cursor_type="row")
+            yield CheckableDataTable(id="service_table", cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Return to Service", id="return", variant="primary")
                 yield Button("Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#weapons_table", SelectableDataTable).add_columns(
+        self.query_one("#weapons_table", CheckableDataTable).add_columns(
             "Sel", "Stock #", "Serial", "Nomenclature", "Last Maintenance"
         )
-        self.query_one("#service_table", SelectableDataTable).add_columns(
+        self.query_one("#service_table", CheckableDataTable).add_columns(
             "Sel", "Stock #", "Serial", "Nomenclature", "Opened At", "Description", "Performed By"
         )
         self._reload()
-        # Shift+Up/Down only reach a table's bindings while it has focus -
-        # without this, a user would have to click/Tab onto it first before
-        # multi-select would work at all.
-        self.query_one("#weapons_table", SelectableDataTable).focus()
+        # Space and Shift+ only select while the table has focus.
+        self.query_one("#weapons_table", CheckableDataTable).focus()
 
     def on_screen_resume(self) -> None:
         self._reload()
-        self.query_one("#weapons_table", SelectableDataTable).focus()
+        self.query_one("#weapons_table", CheckableDataTable).focus()
 
     def _reload(self) -> None:
         self._weapons_in_room = db.list_weapons_with_last_activity(
             self.app.conn, status="in_arms_room"
         )
         self._weapons_in_room_by_id = {w["id"]: w for w in self._weapons_in_room}
-        table = self.query_one("#weapons_table", SelectableDataTable)
+        table = self.query_one("#weapons_table", CheckableDataTable)
         table.load_rows(
             (
                 (
@@ -164,12 +160,10 @@ class MaintenanceScreen(Screen):
             )
             for weapon in self._weapons_in_room
         )
-        table.reset_selection(0)
-        self._render_selection(table)
 
         self._open_service_records = db.list_open_service_records(self.app.conn)
         self._open_service_records_by_id = {r["id"]: r for r in self._open_service_records}
-        service_table = self.query_one("#service_table", SelectableDataTable)
+        service_table = self.query_one("#service_table", CheckableDataTable)
         service_table.load_rows(
             (
                 (
@@ -181,46 +175,24 @@ class MaintenanceScreen(Screen):
             )
             for rec in self._open_service_records
         )
-        service_table.reset_selection(0)
-        self._render_selection(service_table)
 
-    def on_selectable_data_table_selection_changed(
-        self, event: SelectableDataTable.SelectionChanged
-    ) -> None:
-        self._render_selection(event.data_table)
-
-    def on_sortable_data_table_sorted(self, event: SortableDataTable.Sorted) -> None:
-        # Sorting (by header click or the ']'/'[' keyboard bindings) moves
-        # which weapon/record sits at each row position, so any existing
-        # selection (which is position-based - see SelectableDataTable's
-        # docstring) no longer points at the rows it used to. Collapse back
-        # to just row 0 rather than leave a selection that now silently
-        # refers to different rows than what's highlighted.
-        table = event.data_table
-        table.reset_selection(0)
-        self._render_selection(table)
-
-    def on_sortable_data_table_filtered(self, event: SortableDataTable.Filtered) -> None:
-        # Filtering rebuilds the rows, so position-based selection is stale
-        # for the same reason as after a sort. Keep the cursor row (the
-        # table restores it if it's still visible) and collapse to that.
-        table = event.data_table
-        table.reset_selection(table.cursor_row)
-        self._render_selection(table)
-
-    def _render_selection(self, table: SelectableDataTable) -> None:
-        table.render_markers()
+    def on_checkable_data_table_checked_changed(self, event: CheckableDataTable.CheckedChanged) -> None:
+        button_id, label = {
+            "weapons_table": ("send", "Send to Maintenance"),
+            "service_table": ("return", "Return to Service"),
+        }[event.data_table.id]
+        show_count(self.query_one(f"#{button_id}", Button), label, len(event.data_table.checked))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":
             self.app.pop_screen()
         elif event.button.id == "send":
-            table = self.query_one("#weapons_table", SelectableDataTable)
+            table = self.query_one("#weapons_table", CheckableDataTable)
             weapons = [self._weapons_in_room_by_id[i] for i in table.selected_ids()]
             if weapons:
                 self.app.push_screen(OpenServiceModal(weapons), self._on_modal_result)
         elif event.button.id == "return":
-            table = self.query_one("#service_table", SelectableDataTable)
+            table = self.query_one("#service_table", CheckableDataTable)
             records = [self._open_service_records_by_id[i] for i in table.selected_ids()]
             if records:
                 self.app.push_screen(CloseServiceModal(records), self._on_modal_result)
