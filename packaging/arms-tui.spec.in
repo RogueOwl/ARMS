@@ -24,6 +24,7 @@ Summary:        Arms Room Management System - terminal UI for tracking arms room
 License:        MIT
 URL:            https://github.com/RogueOwl/ARMS
 Requires:       python3
+Requires(post): shadow-utils
 Recommends:     cups-client
 
 %description
@@ -58,8 +59,20 @@ cat > %{buildroot}%{_bindir}/arms <<'WRAPPER'
 exec /usr/lib/arms-tui/venv/bin/python -m arms "$@"
 WRAPPER
 chmod 755 %{buildroot}%{_bindir}/arms
+install -Dm755 "$ARMS_SRC/packaging/arms-dedicated" %{buildroot}%{_bindir}/arms-dedicated
+
+%post
+%{_bindir}/arms-dedicated data-folder || :
+
+%preun
+# On removal (not upgrade). Otherwise the main screen would be left without
+# ARMS or a login prompt.
+if [ "$1" -eq 0 ] && %{_bindir}/arms-dedicated status >/dev/null; then
+    %{_bindir}/arms-dedicated disable || :
+fi
 
 %files
 %license %{_licensedir}/%{name}/LICENSE
 %{_bindir}/arms
+%{_bindir}/arms-dedicated
 /usr/lib/%{name}

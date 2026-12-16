@@ -1,1 +1,0 @@
-arms ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/lib/arms-pi/set-clock

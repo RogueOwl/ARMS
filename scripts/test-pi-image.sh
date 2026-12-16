@@ -49,7 +49,7 @@ stty rows $ROWS cols $COLS
 export TERM=xterm-256color
 # Stop the copy on the Pi's own screen: both would use the same database.
 sudo systemctl stop getty@tty1
-sudo -Hu arms /usr/lib/arms-pi/session
+sudo -Hu arms /usr/bin/arms-dedicated session
 EOF
 
 cat <<'EOF'

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+# Otherwise the main screen would be left without ARMS or a login prompt.
+if [ "$1" = remove ] && arms-dedicated status >/dev/null; then
+    arms-dedicated disable
+fi

@@ -71,6 +71,8 @@ exec /usr/lib/arms-tui/venv/bin/python -m arms "\$@"
 EOF
         chmod 755 "$PKGROOT/usr/bin/arms"
 
+        install -m 755 /src/packaging/arms-dedicated "$PKGROOT/usr/bin/arms-dedicated"
+        install -m 755 /src/packaging/postinst /src/packaging/prerm "$PKGROOT/DEBIAN/"
         install -m 644 /src/packaging/copyright "$PKGROOT/usr/share/doc/arms-tui/copyright"
 
         sed -e "s/__VERSION__/$VERSION/" -e "s/__ARCH__/$ARCH/" \

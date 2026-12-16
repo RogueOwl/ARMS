@@ -1,0 +1,304 @@
+#!/bin/sh
+# Turn this computer into a dedicated ARMS system: it boots straight into
+# ARMS on its main screen (tty1), under an account that can't do anything
+# else. Installed by every ARMS package, and used for the Raspberry Pi image.
+#
+# One file on purpose: packages have just one thing to install, and it's in
+# /usr/bin, where SELinux (Fedora) expects programs that systemd starts.
+set -eu
+
+ACCOUNT=arms
+GROUP=arms        # who may use ARMS's data; see arms/storage.py
+DATA=/opt/arms
+DROPIN=/etc/systemd/system/getty@tty1.service.d/zz-arms.conf
+SUDOERS=/etc/sudoers.d/arms-dedicated
+SYSCTL=/etc/sysctl.d/90-arms-dedicated.conf
+STATE=/var/lib/arms-dedicated   # what "disable" has to put back
+
+usage() {
+    cat <<'EOF'
+Usage: sudo arms-dedicated enable [--yes] [--import FILE]
+       sudo arms-dedicated disable
+       arms-dedicated status
+
+enable   Make this computer boot straight into ARMS instead of a login prompt
+         or desktop. --import copies an existing ARMS database in, and --yes
+         skips the questions.
+disable  Go back to the normal login. ARMS's data is kept.
+
+Also: sudo arms-dedicated data-folder
+Only creates /opt/arms, where ARMS keeps its data. The packages do this when
+they're installed, whether or not the computer is a dedicated system.
+EOF
+}
+
+die() { echo "error: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run this as root, e.g. sudo arms-dedicated $1"; }
+has_kmscon() { [ -e /usr/lib/systemd/system/kmsconvt@.service ]; }
+systemd_running() { [ -d /run/systemd/system ]; }
+
+ask() {
+    printf '%s [y/N] ' "$1"
+    read -r answer || answer=
+    case "$answer" in [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+
+# The folder every account's ARMS shares. Only the group may open it.
+data_folder() {
+    need_root data-folder
+    getent group "$GROUP" >/dev/null || groupadd --system "$GROUP"
+    [ ! -d "$DATA" ] || return 0
+    install -d -m 2770 -o root -g "$GROUP" "$DATA"
+    cat <<EOF
+ARMS keeps its data in $DATA. To let an account use ARMS:
+  sudo usermod -aG $GROUP NAME    (then log out and back in)
+EOF
+}
+
+# Copies through SQLite, so it's safe even if ARMS has the file open.
+import_db() {
+    tmp="$(mktemp -d)"
+    if ! python3 - "$1" "$tmp/arms.db" <<'EOF'
+import pathlib, sqlite3, sys
+try:
+    src = sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True)
+    if not src.execute("SELECT 1 FROM sqlite_master WHERE name = 'users'").fetchone():
+        sys.exit("that isn't an ARMS database")
+    src.backup(sqlite3.connect(sys.argv[2]))
+except sqlite3.Error as error:
+    sys.exit(str(error))
+EOF
+    then
+        rm -rf "$tmp"
+        die "couldn't copy $1"
+    fi
+    install -m 660 -o root -g "$GROUP" "$tmp/arms.db" "$DATA/arms.db"
+    rm -rf "$tmp"
+    echo "Copied $1 to $DATA/arms.db."
+    echo "The original is left as it was, and won't get any new records."
+}
+
+enable() {
+    need_root enable
+    yes= import=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --yes|-y) yes=1 ;;
+            --import) [ $# -ge 2 ] || die "--import needs a file"; import="$2"; shift ;;
+            *) usage >&2; exit 2 ;;
+        esac
+        shift
+    done
+
+    # Check everything first, so a failure doesn't leave things half done.
+    command -v systemctl >/dev/null || die "this needs systemd"
+    command -v sudo >/dev/null || die "this needs sudo; install it first"
+    [ -x /usr/bin/arms ] || die "/usr/bin/arms not found; install ARMS from a package first"
+    [ -z "$import" ] || [ -f "$import" ] || die "no such file: $import"
+    has_db=
+    [ ! -e "$DATA/arms.db" ] || has_db=1
+    if [ -n "$import" ] && [ -n "$has_db" ]; then
+        die "there already is a database, and --import won't replace it: $DATA/arms.db"
+    fi
+
+    if [ -z "$yes" ]; then
+        cat <<EOF
+This makes the computer a dedicated ARMS system. From the next restart:
+  - Its screen opens ARMS instead of a login prompt, and any desktop
+    stays off.
+  - ARMS runs as the "$ACCOUNT" account. Quitting it (Ctrl+Q) offers to shut
+    down, restart or set the clock, but never a command line.
+  - Other accounts can still log in with Ctrl+Alt+F2, or over SSH if it's on.
+    Make sure you know the password of one that can use sudo.
+"sudo arms-dedicated disable" undoes it.
+
+EOF
+        ask "Continue?" || { echo "Nothing was changed."; exit 1; }
+    fi
+
+    # Up to 0.15.3 each account had its own database. ARMS moves it when that
+    # account next starts it, but here the arms account would come first.
+    if [ -z "$import" ] && [ -z "$has_db" ] && [ -n "${SUDO_USER:-}" ]; then
+        found="$(getent passwd "$SUDO_USER" | cut -d: -f6)/.local/share/arms/arms.db"
+        if [ -f "$found" ]; then
+            echo "$SUDO_USER already has an ARMS database: $found"
+            if [ -n "$yes" ]; then
+                echo "It was not copied. To use it, run this again with --import."
+            elif ask "Copy it to the dedicated system?"; then
+                import="$found"
+            fi
+        fi
+    fi
+
+    data_folder
+    if ! id "$ACCOUNT" >/dev/null 2>&1; then
+        # No password and no shell: it can only run what the screen runs.
+        useradd --create-home --gid "$GROUP" --shell "$(command -v nologin || echo /usr/sbin/nologin)" "$ACCOUNT"
+        chmod 700 "$(getent passwd "$ACCOUNT" | cut -d: -f6)"
+    fi
+    usermod --append --groups "$GROUP" "$ACCOUNT"
+    [ -z "$import" ] || import_db "$import"
+
+    # Let the Printers screen manage printers. CUPS calls its administrators
+    # lpadmin on Debian. Elsewhere use sys, as wheel would also allow sudo.
+    for group in lpadmin sys; do
+        if grep -qsE "^SystemGroup.*[[:space:]]$group([[:space:]]|\$)" /etc/cups/cups-files.conf \
+                && getent group "$group" >/dev/null; then
+            usermod --append --groups "$group" "$ACCOUNT"
+            break
+        fi
+    done
+
+    mkdir -p "$(dirname "$DROPIN")" "$STATE"
+    tmp="$(mktemp)"
+    echo "$ACCOUNT ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/bin/arms-dedicated set-clock *" > "$tmp"
+    visudo -cqf "$tmp" || die "sudo doesn't accept the rules for the $ACCOUNT account"
+    install -m 440 -o root -g root "$tmp" "$SUDOERS"
+    rm -f "$tmp"
+
+    # Kernel messages would otherwise be drawn over ARMS.
+    echo "kernel.printk = 1 4 1 7" > "$SYSCTL"
+
+    # An override of getty@tty1 rather than a separate service, so that
+    # nothing else that enables getty@tty1 can fight over the screen. "zz-"
+    # puts it after an autologin.conf.
+    cat > "$DROPIN" <<EOF
+# Written by arms-dedicated. Undo with: sudo arms-dedicated disable
+[Unit]
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=
+ExecStart=/usr/bin/arms-dedicated session
+User=$ACCOUNT
+PAMName=login
+WorkingDirectory=~
+Environment=TERM=linux LANG=C.UTF-8
+RestartSec=2
+EOF
+
+    # A desktop's login screen would cover tty1.
+    target="$(systemctl get-default)"
+    if [ "$target" != multi-user.target ]; then
+        echo "$target" > "$STATE/default-target"
+        systemctl --quiet set-default multi-user.target
+    fi
+    # Fedora uses kmscon instead of getty for its login screens.
+    if has_kmscon; then
+        systemctl --quiet is-enabled getty@tty1.service >/dev/null 2>&1 || touch "$STATE/getty-was-off"
+        systemctl --quiet mask kmsconvt@tty1.service
+    fi
+    systemctl --quiet enable getty@tty1.service
+    if systemd_running; then
+        systemctl daemon-reload
+        echo "Done. Restart the computer to start using it."
+    fi
+}
+
+disable() {
+    need_root disable
+    was_on=
+    [ ! -e "$DROPIN" ] || was_on=1
+    rm -f "$DROPIN" "$SUDOERS" "$SYSCTL"
+    rmdir "$(dirname "$DROPIN")" 2>/dev/null || true
+    [ -n "$was_on" ] || { echo "This isn't a dedicated ARMS system."; return; }
+    if [ -s "$STATE/default-target" ]; then
+        systemctl --quiet set-default "$(cat "$STATE/default-target")"
+    fi
+    login=getty@tty1.service
+    if has_kmscon; then
+        systemctl --quiet unmask kmsconvt@tty1.service
+        if [ -e "$STATE/getty-was-off" ]; then
+            systemctl --quiet disable getty@tty1.service
+            login=kmsconvt@tty1.service
+        fi
+    fi
+    rm -rf "$STATE"
+    if systemd_running; then
+        systemctl daemon-reload
+        # Swap ARMS for a login prompt now, unless that's where we're running.
+        if [ "$(tty 2>/dev/null || true)" != /dev/tty1 ]; then
+            systemctl stop getty@tty1.service || true
+            systemctl start "$login" || true
+        fi
+    fi
+    echo "Back to the normal login. A desktop, if there is one, returns at the next restart."
+    echo "ARMS's records were kept in $DATA."
+}
+
+# What runs on the screen: ARMS, and a short menu whenever it exits. There is
+# deliberately no way from here to a shell.
+session() {
+    set +e
+    # Ctrl+C in the menu must not end the session; ARMS handles its own keys.
+    trap : INT
+    while :; do
+        clear
+        # Not every console restores its screen when ARMS exits, so wipe it,
+        # unless there's an error to read.
+        if /usr/bin/arms; then clear; else echo; echo "ARMS stopped with an error (see above)."; fi
+        while :; do
+            echo
+            echo "  Today is $(date '+%A, %d %B %Y, %H:%M')"
+            echo
+            echo "  1) Start ARMS"
+            echo "  2) Shut down"
+            echo "  3) Restart"
+            echo "  4) Set the date and time"
+            echo
+            printf "  Choose 1-4: "
+            read -r choice || { sleep 1; continue; }
+            case "$choice" in
+                1) break ;;
+                2) sudo -n /usr/bin/systemctl poweroff && sleep 60 ;;
+                3) sudo -n /usr/bin/systemctl reboot && sleep 60 ;;
+                4)
+                    printf "  New date and time (YYYY-MM-DD HH:MM): "
+                    read -r when && sudo -n /usr/bin/arms-dedicated set-clock "$when"
+                    ;;
+            esac
+        done
+    done
+}
+
+# Run as root by the ARMS account through sudo, so the argument is checked
+# strictly before anything uses it.
+set_clock() {
+    need_root set-clock
+    [ $# -eq 1 ] || exit 2
+    case "$1" in
+        20[0-9][0-9]-[01][0-9]-[0-3][0-9]" "[0-2][0-9]:[0-5][0-9]) ;;
+        *) echo "  Please type it like 2026-01-31 14:30."; exit 1 ;;
+    esac
+    date -d "$1" >/dev/null 2>&1 || { echo "  That isn't a real date."; exit 1; }
+
+    # timedatectl also sets the battery-backed clock, but refuses while the
+    # time is being synchronized.
+    stopped=
+    for service in systemd-timesyncd chronyd chrony ntpd ntpsec; do
+        if systemctl --quiet is-active "$service"; then
+            systemctl stop "$service"
+            stopped="$stopped $service"
+        fi
+    done
+    timedatectl set-time "$1:00" || echo "  The clock could not be set."
+    # timesyncd won't let the clock start out earlier than this file, so
+    # without this a date set too late couldn't be undone.
+    [ ! -e /var/lib/systemd/timesync/clock ] || touch /var/lib/systemd/timesync/clock
+    for service in $stopped; do systemctl start "$service"; done
+}
+
+command="${1:-}"
+[ $# -eq 0 ] || shift
+case "$command" in
+    enable) enable "$@" ;;
+    disable) disable ;;
+    data-folder) data_folder ;;
+    status)
+        if [ -e "$DROPIN" ]; then echo "This is a dedicated ARMS system."
+        else echo "This is not a dedicated ARMS system."; exit 1; fi ;;
+    session) session ;;
+    set-clock) set_clock "$@" ;;
+    -h|--help|help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

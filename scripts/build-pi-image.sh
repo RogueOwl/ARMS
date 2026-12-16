@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build an SD card image for a 64-bit Raspberry Pi that boots straight into
-# ARMS: the official Raspberry Pi OS Lite image plus the arm64 .deb, CUPS and
-# the files in packaging/pi/. See "Raspberry Pi image" in the README.
+# ARMS: the official Raspberry Pi OS Lite image plus the arm64 .deb and CUPS,
+# set up by packaging/pi/ and packaging/arms-dedicated. See "Raspberry Pi
+# image" in the README.
 #
 #   ARMS_PI_PASSWORD   password for the "pi" maintenance account (default: no login)
 #   ARMS_PI_TIMEZONE   default: this machine's timezone
@@ -64,6 +65,7 @@ OUT="arms-pi_${VERSION}.img.xz"
 ARMS_PI_PASSWORD="${ARMS_PI_PASSWORD:-}" "$RUNTIME" run --rm --privileged \
     -v /dev:/dev \
     -v "$REPO_ROOT/packaging/pi:/pi:ro" \
+    -v "$REPO_ROOT/packaging/arms-dedicated:/arms-dedicated:ro" \
     -v "$DEB:/arms-tui.deb:ro" \
     -v "$BASE:/base.img.xz:ro" \
     -v "$DIST_DIR:/out" \
@@ -90,7 +92,7 @@ ARMS_PI_PASSWORD="${ARMS_PI_PASSWORD:-}" "$RUNTIME" run --rm --privileged \
         mount -t tmpfs tmpfs $ROOT/tmp
         mount -t tmpfs tmpfs $ROOT/run
         mkdir $ROOT/tmp/arms-pi
-        cp /pi/* /arms-tui.deb $ROOT/tmp/arms-pi/
+        cp /pi/* /arms-dedicated /arms-tui.deb $ROOT/tmp/arms-pi/
         # A bind mount, so that the image keeps its own resolv.conf.
         mount --bind /etc/resolv.conf "$(realpath -m "$ROOT/etc/resolv.conf")"
 

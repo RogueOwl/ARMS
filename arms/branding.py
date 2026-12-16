@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from arms import storage
+
 DEFAULT_BANNER = """\
  ###   ####   #   #   ####
 #   #  #   #  ## ##  #
@@ -14,7 +16,7 @@ DEFAULT_BANNER = """\
 
 Arms Room Management System"""
 
-DEFAULT_BANNER_PATH = Path.home() / ".config" / "arms" / "banner.txt"
+DEFAULT_BANNER_PATH = storage.DATA_DIR / "banner.txt"
 
 
 def get_banner_path() -> Path:
@@ -23,7 +25,7 @@ def get_banner_path() -> Path:
 
 def get_banner() -> str:
     """Unit-specific branding: if a custom banner file exists (default
-    ~/.config/arms/banner.txt, overridable via ARMS_BANNER_PATH), its contents
+    /opt/arms/banner.txt, overridable via ARMS_BANNER_PATH), its contents
     are shown verbatim instead of the default ARMS ASCII art."""
     try:
         text = get_banner_path().read_text().rstrip("\n")
@@ -45,7 +47,10 @@ def get_custom_banner_text() -> str:
 def set_custom_banner(text: str) -> None:
     path = get_banner_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
     path.write_text(text)
+    if new:
+        storage.share(path)
 
 
 def clear_custom_banner() -> None:

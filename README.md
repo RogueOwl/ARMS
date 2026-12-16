@@ -48,6 +48,31 @@ on a PC instead, set `ARMS_DEB_ARCH=arm64`, which needs QEMU emulation
 (`qemu-user-static` and its binfmt support) installed. For Debian 12, set
 `ARMS_DEB_BUILD_IMAGE=debian:bookworm`.
 
+### Dedicated ARMS system
+
+Every package includes `arms-dedicated`, which turns the computer it's
+installed on into a dedicated ARMS machine:
+
+```bash
+sudo arms-dedicated enable    # then restart
+```
+
+The screen then opens ARMS at startup instead of a login prompt or desktop.
+Quitting ARMS (Ctrl+Q) opens a menu to shut down, restart, or set the clock,
+but not a command line. It needs systemd and `sudo`.
+
+- **Existing records** in `/opt/arms` are used as they are. If there are none
+  yet, it offers to copy in an older database that's still in your home folder. For one somewhere else, add `--import /path/to/arms.db`.
+- **Getting to Linux:** other accounts can still log in with Ctrl+Alt+F2 (and
+  Ctrl+Alt+F1 goes back to ARMS), or over SSH. Make sure you know the password
+  of one that can use `sudo` first.
+- **Printers:** install CUPS before running it, or run it again afterwards, so
+  that ARMS is allowed to add printers.
+- **Undoing it:** `sudo arms-dedicated disable`, or uninstalling ARMS, brings
+  the normal login back. The records stay in `/opt/arms`.
+
+The Raspberry Pi image below is already set up this way.
+
 ### Raspberry Pi image
 
 To turn a Raspberry Pi into a dedicated ARMS machine, build an SD card image
@@ -77,7 +102,7 @@ OS Lite with ARMS and CUPS added, for any Pi with a 64-bit processor (Pi 3, 4,
   password, so don't share an image built with one. SSH is off.
 - **Other settings:** `ARMS_PI_TIMEZONE` (default: the building computer's) and
   `ARMS_PI_KEYBOARD` (default: `us`).
-- **Data and updates:** the database is in `/home/arms/.local/share/arms`.
+- **Data and updates:** the database is in `/opt/arms`.
   Writing a new image to the card erases it. To update ARMS, install the new
   `.deb` from the maintenance login instead.
 
@@ -131,7 +156,7 @@ defaults to an ARMS logo. For unit-specific branding, either:
   immediately (next logout/login, or next launch). Reset clears it back
   to the default ARMS logo.
 - Or drop your own banner text (any plain text, including your own
-  ASCII art) directly at `~/.config/arms/banner.txt`, or point
+  ASCII art) directly at `/opt/arms/banner.txt`, or point
   `ARMS_BANNER_PATH` at a different file. If the file doesn't exist, the
   default banner is shown instead.
 
@@ -140,8 +165,25 @@ file for you.
 
 ## Data
 
-ARMS stores everything in a single SQLite database file at
-`~/.local/share/arms/arms.db` by default.
+ARMS keeps everything in `/opt/arms`, shared by every account on the computer:
+the database (`arms.db`), its automatic backups, and the custom banner.
+
+Only members of the `arms` group can open that folder, since the database
+includes the roster and password hashes. To let an account use ARMS:
+
+```bash
+sudo usermod -aG arms NAME    # then log out of Linux and back in
+```
+
+The packages create the folder and the group. When running from source, do it
+once with `sudo packaging/arms-dedicated data-folder`.
+
+**Upgrading from 0.15.3 or earlier:** each account used to have its own
+database in `~/.local/share/arms`, and banner in `~/.config/arms`. The first
+account to start the new version has its database, backups and banner moved to
+`/opt/arms`, and the old database is kept as `arms.db.moved`. If more than one
+account had a database, start ARMS first from the one you want to keep. ARMS
+doesn't merge the others, but tells their owners about it.
 
 It's backed up automatically once a day, when ARMS starts or someone logs in,
 to a `backups` folder next to the database. The last 14 automatic backups are
@@ -154,19 +196,19 @@ To restore one, quit ARMS everywhere, move `arms.db` aside (along with
 `arms.db-journal`, if there is one), and copy the backup into its place:
 
 ```bash
-cd ~/.local/share/arms
+cd /opt/arms
 mv arms.db arms.db.old
 cp backups/arms-auto-2026-12-15.db arms.db
+chmod 660 arms.db    # so that every account in the arms group can use it
 ```
 
-To use a different database path (e.g. a shared location for multiple
-armorers), pass `--db-path /path/to/arms.db` or set `ARMS_DB_PATH`.
+To use a different database path, pass `--db-path /path/to/arms.db` or set `ARMS_DB_PATH`.
 
 ## Running over SSH
 
 ARMS works like any other terminal program over SSH - just SSH into the
-Debian box and run `arms`. For multiple armorers sharing one machine,
-point every login at the same database file so history stays consistent.
+Debian box and run `arms`. Armorers with their own Linux accounts
+all see the same records, once they're in the `arms` group (see "Data").
 
 ## Concepts
 
@@ -263,6 +305,7 @@ python3 -m venv .venv
 The codebase is organized as:
 
 - `arms/db.py` - SQLite schema and all data access
+- `arms/storage.py` - the shared data folder, and moving older data into it
 - `arms/auth.py` - password hashing for armorer accounts
 - `arms/branding.py` - the login/bootstrap ASCII art banner
 - `arms/backup.py` - automatic and manual database backups

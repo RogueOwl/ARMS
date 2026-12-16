@@ -14,11 +14,14 @@ import os
 import tempfile
 from pathlib import Path
 
+import pytest
 from textual.widgets import Button, DataTable, Input, Label, Select, Static, TextArea
 
 from arms import auth as _auth
+from arms import backup as _backup
 from arms import branding as _branding
 from arms import db as _db
+from arms import storage as _storage
 from arms.app import ArmsApp
 from arms.screens.optics import AssignOpticModal
 
@@ -26,7 +29,7 @@ from arms.screens.optics import AssignOpticModal
 @contextlib.contextmanager
 def _redirected_banner_path():
     """Every test that boots ArmsApp must use this - LoginScreen/BootstrapScreen
-    read the real ~/.config/arms/banner.txt otherwise, and a custom banner there
+    read the real /opt/arms/banner.txt otherwise, and a custom banner there
     (even just an oversized one, let alone a test writing to it) can push the
     login form off-screen or pollute the real file. Not just for the Branding
     screen test specifically - any test that reaches Bootstrap/Login needs this."""
@@ -2440,3 +2443,81 @@ async def _run_signout_and_signin_notes_are_both_kept():
             await _press(app, pilot, "signin")
             await _press(app, pilot, "back")
             assert await history_notes() == [["two [mags]", "one mag short"], ["", "from sign-in"]]
+
+
+def _mode(path: Path) -> int:
+    return path.stat().st_mode & 0o7777
+
+
+def test_moves_old_data_to_shared_folder(monkeypatch, tmp_path):
+    """Up to 0.15.3 the database and banner were under each account's home."""
+    home, shared = tmp_path / "home", tmp_path / "opt"
+    monkeypatch.setenv("HOME", str(home))
+    shared.mkdir()
+    shared.chmod(0o2770)
+    old = _storage.legacy_db_path()
+    conn = _db.connect(old)
+    _add_user(conn)
+    (old.parent / "backups").mkdir()
+    (old.parent / "backups" / "arms-auto-2026-01-01.db").write_bytes(b"a backup")
+    banner = _storage.legacy_banner_path()
+    banner.parent.mkdir(parents=True)
+    banner.write_text("B CO")
+
+    # Moving a database that's in use would lose whatever is added to it next.
+    with pytest.raises(_storage.StorageError, match="Quit that one first"):
+        _storage.prepare(shared)
+    assert old.exists() and not list(shared.iterdir())
+    conn.close()
+
+    notice = _storage.prepare(shared)
+    _storage.move_banner(shared / "banner.txt")
+    assert "is now in" in notice
+    assert not old.exists() and old.with_name("arms.db.moved").exists()
+    assert (shared / "banner.txt").read_text() == "B CO" and not banner.exists()
+    assert (shared / "backups" / "arms-auto-2026-01-01.db").read_bytes() == b"a backup"
+    assert not list((old.parent / "backups").iterdir())
+    for name in ("arms.db", "banner.txt", "backups/arms-auto-2026-01-01.db"):
+        assert _mode(shared / name) == 0o660, name
+    assert _mode(shared / "backups") == 0o2770
+    assert sorted(p.name for p in shared.iterdir()) == ["arms.db", "backups", "banner.txt"]
+    conn = _db.connect(shared / "arms.db")
+    assert _db.has_any_users(conn)
+    conn.close()
+    assert _storage.prepare(shared) is None, "there's nothing left to move"
+
+    # A second account's old database must not replace the shared one, but
+    # its owner has to hear about it.
+    before = (shared / "arms.db").read_bytes()
+    _db.connect(old).close()
+    assert "isn't being used" in _storage.prepare(shared)
+    assert old.exists() and (shared / "arms.db").read_bytes() == before
+
+
+def test_shared_folder_access_and_permissions(tmp_path):
+    with pytest.raises(_storage.StorageError, match="data-folder"):
+        _storage.prepare(tmp_path / "missing")
+    closed = tmp_path / "closed"
+    closed.mkdir(mode=0o500)
+    if os.getuid() != 0:  # root may write anywhere
+        with pytest.raises(_storage.StorageError, match="usermod -aG arms"):
+            _storage.prepare(closed)
+
+    # Only files in a shared folder are opened up to the group.
+    private, shared = tmp_path / "private", tmp_path / "shared"
+    for folder, mode, db_mode, folder_mode in (
+        (private, 0o755, 0o644, 0o700),
+        (shared, 0o2770, 0o660, 0o2770),
+    ):
+        folder.mkdir()
+        folder.chmod(mode)
+        old_umask = os.umask(0o022)
+        try:
+            _add_user(_db.connect(folder / "arms.db"))
+            automatic = _backup.auto_backup(folder / "arms.db")
+            manual = _backup.manual_backup(folder / "arms.db", folder / "backups")
+        finally:
+            os.umask(old_umask)
+        assert _mode(folder / "arms.db") == db_mode
+        assert _mode(folder / "backups") == folder_mode
+        assert _mode(automatic) == _mode(manual) == (0o660 if folder == shared else 0o600)

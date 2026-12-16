@@ -7,7 +7,9 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-DEFAULT_DB_PATH = Path.home() / ".local" / "share" / "arms" / "arms.db"
+from arms import storage
+
+DEFAULT_DB_PATH = storage.DATA_DIR / "arms.db"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -205,6 +207,11 @@ def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
 def connect(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    if not db_path.exists():
+        # SQLite would make it read-only for the group. Its journal files copy
+        # the database's permissions.
+        db_path.touch()
+        storage.share(db_path)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")

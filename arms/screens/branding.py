@@ -33,9 +33,15 @@ class BrandingScreen(Screen):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         status = self.query_one("#status", Label)
-        if event.button.id == "back":
+        try:
+            self._handle(event.button.id, status)
+        except OSError as exc:
+            status.update(f"Could not change the banner: {exc.strerror}")
+
+    def _handle(self, button_id: str | None, status: Label) -> None:
+        if button_id == "back":
             self.app.pop_screen()
-        elif event.button.id == "save":
+        elif button_id == "save":
             text = self.query_one("#banner_text", TextArea).text
             if text.strip():
                 branding.set_custom_banner(text)
@@ -43,7 +49,7 @@ class BrandingScreen(Screen):
             else:
                 branding.clear_custom_banner()
                 status.update("Blank banner - the default ARMS logo will show instead.")
-        elif event.button.id == "reset":
+        elif button_id == "reset":
             branding.clear_custom_banner()
             self.query_one("#banner_text", TextArea).text = ""
             status.update("Reset - the default ARMS logo will show on the login screen.")

@@ -15,6 +15,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from arms import storage
+
 AUTO_KEEP = 14
 _AUTO_NAME = re.compile(r"arms-auto-\d{4}-\d{2}-\d{2}\.db")
 
@@ -25,6 +27,14 @@ class BackupError(Exception):
 
 def backup_dir(db_path: Path) -> Path:
     return db_path.parent / "backups"
+
+
+def make_backup_dir(db_path: Path) -> Path:
+    folder = backup_dir(db_path)
+    if not folder.is_dir():
+        folder.mkdir(mode=0o700, exist_ok=True)
+        storage.share(folder)
+    return folder
 
 
 def list_backups(folder: Path) -> list[Path]:
@@ -39,9 +49,10 @@ def is_automatic(path: Path) -> bool:
     return _AUTO_NAME.fullmatch(path.name) is not None
 
 
-def _copy_database(db_path: Path, folder: Path) -> Path:
+def copy_database(db_path: Path, folder: Path) -> Path:
     """Copy to a temporary file in folder and check it, so a half-written copy
-    never ends up under a backup's name. The file is readable by its owner only."""
+    never ends up under a backup's name. Only its owner can read it until it's
+    shared with storage.share()."""
     handle, name = tempfile.mkstemp(prefix=".arms-backup-", dir=folder)
     os.close(handle)
     temp = Path(name)
@@ -74,8 +85,9 @@ def auto_backup(db_path: Path) -> Path | None:
         target = folder / f"arms-auto-{datetime.now():%Y-%m-%d}.db"
         if target.exists():
             return None
-        folder.mkdir(mode=0o700, exist_ok=True)
-        os.replace(_copy_database(db_path, folder), target)
+        make_backup_dir(db_path)
+        os.replace(copy_database(db_path, folder), target)
+        storage.share(target)
         automatic = sorted(p for p in folder.iterdir() if is_automatic(p))  # by date
         for old in automatic[:-AUTO_KEEP]:
             old.unlink(missing_ok=True)
@@ -88,12 +100,12 @@ def manual_backup(db_path: Path, folder: Path) -> Path:
     """Copy the database into folder under a new, dated name."""
     try:
         if folder == backup_dir(db_path):
-            folder.mkdir(mode=0o700, exist_ok=True)
+            make_backup_dir(db_path)
         elif not folder.is_dir():
             # Not created: it's probably a USB drive that isn't mounted, and the
             # backup would silently land on this computer's own disk instead.
             raise BackupError("That folder doesn't exist. If it's a USB drive, is it mounted?")
-        temp = _copy_database(db_path, folder)
+        temp = copy_database(db_path, folder)
         try:
             stem = f"arms-{datetime.now():%Y-%m-%d-%H%M%S}"
             target = folder / f"{stem}.db"
@@ -106,6 +118,7 @@ def manual_backup(db_path: Path, folder: Path) -> Path:
                     target = folder / f"{stem}-{number}.db"
                     number += 1
             os.replace(temp, target)
+            storage.share(target)
         finally:
             temp.unlink(missing_ok=True)  # already renamed, unless that failed
         return target

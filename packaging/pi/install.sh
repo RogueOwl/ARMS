@@ -20,18 +20,13 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
     "$HERE/arms-tui.deb" cups cups-filters cups-ipp-utils ipp-usb
 
-# The account ARMS runs as: no password and no shell, but allowed to manage
-# printers, since the Printers screen needs that.
-useradd --create-home --shell /usr/sbin/nologin --groups lpadmin arms
-chmod 700 /home/arms
-
-install -D -m 755 "$HERE/session" /usr/lib/arms-pi/session
-install -D -m 755 "$HERE/set-clock" /usr/lib/arms-pi/set-clock
-install -D -m 440 "$HERE/sudoers" /etc/sudoers.d/020_arms
-visudo -cq
-install -D -m 644 "$HERE/getty-tty1.conf" /etc/systemd/system/getty@tty1.service.d/zz-arms.conf
+# The same setup any other computer can get. Copied from the source tree in
+# case the .deb is from before arms-dedicated existed.
+install -m 755 "$HERE/arms-dedicated" /usr/bin/arms-dedicated
+arms-dedicated enable --yes
+# So the maintenance account can run ARMS too, e.g. over SSH.
+usermod --append --groups arms pi
 install -D -m 644 "$HERE/userconfig.conf" /etc/systemd/system/userconfig.service.d/arms.conf
-systemctl enable getty@tty1.service
 
 # ARMS records local dates, so the timezone matters.
 [ -e "/usr/share/zoneinfo/$TIMEZONE" ] || { echo "error: unknown timezone '$TIMEZONE'" >&2; exit 1; }
