@@ -48,6 +48,39 @@ on a PC instead, set `ARMS_DEB_ARCH=arm64`, which needs QEMU emulation
 (`qemu-user-static` and its binfmt support) installed. For Debian 12, set
 `ARMS_DEB_BUILD_IMAGE=debian:bookworm`.
 
+### Raspberry Pi image
+
+To turn a Raspberry Pi into a dedicated ARMS machine, build an SD card image
+that boots straight into ARMS:
+
+```bash
+ARMS_PI_PASSWORD='choose-one' ./scripts/build-pi-image.sh
+```
+
+It needs Docker, and uses the arm64 `.deb` in `dist/`. The result is
+`dist/arms-pi_<version>.img.xz`, which you can write to a card with Raspberry
+Pi Imager ("Use custom"; skip its customization settings). It's Raspberry Pi
+OS Lite with ARMS and CUPS added, for any Pi with a 64-bit processor (Pi 3, 4,
+5, Zero 2 W and their variants).
+
+- **Leaving ARMS:** Ctrl+Q opens a menu to shut down, restart, or set the
+  date. Shut down from there before unplugging the Pi.
+- **Check the date.** Most Pis have no battery-backed clock (the Pi 5 takes an
+  optional battery). Without a network, the date picks up from where it was
+  when the Pi was last on, so sign-outs would get the wrong date until you set
+  it from the menu.
+- **Maintenance login:** `ARMS_PI_PASSWORD` sets the password of the `pi`
+  account, which can use `sudo`. Press Ctrl+Alt+F2 to log in and Ctrl+Alt+F1 to
+  go back to ARMS. Without it, nobody can log in to Linux, unless you put a
+  [`userconf.txt`](https://www.raspberrypi.com/documentation/computers/configuration.html)
+  on the card's boot partition. Anyone with the image can try to crack the
+  password, so don't share an image built with one. SSH is off.
+- **Other settings:** `ARMS_PI_TIMEZONE` (default: the building computer's) and
+  `ARMS_PI_KEYBOARD` (default: `us`).
+- **Data and updates:** the database is in `/home/arms/.local/share/arms`.
+  Writing a new image to the card erases it. To update ARMS, install the new
+  `.deb` from the maintenance login instead.
+
 ### From an Arch package
 
 ```bash

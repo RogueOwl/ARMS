@@ -174,6 +174,16 @@ The package only runs on the Debian release it was built on, because the copied 
 
 When changing packaging, validate inside a container rather than trusting `dpkg-deb --build` succeeding — a build can produce a structurally valid `.deb` that still fails to run for reasons like the one above. The pattern that caught it: install the `.deb` in a clean `debian:stable` container, then drive the *installed* venv's `arms.app.ArmsApp` through `app.run_test()` (same Pilot technique as `tests/test_smoke.py`) rather than just `import`-checking it.
 
+## Raspberry Pi image
+
+`scripts/build-pi-image.sh` customizes the official Raspberry Pi OS Lite image (cached in `~/.cache/arms-pi-image`, checksum-verified) and writes `dist/arms-pi_<version>.img.xz`. It loop-mounts the image in a privileged container and runs `packaging/pi/install.sh` chrooted into it. It isn't built in CI.
+
+- On x86 the chroot runs under QEMU, registered with binfmt_misc *inside a user namespace* (Linux 6.7+), so the host's own binfmt settings aren't touched. Don't move that registration out of the `unshare`: the container is privileged, so it would change the host.
+- ARMS runs as the `arms` user (no password, no shell, in `lpadmin`) through a drop-in on `getty@tty1`, not its own service, because Pi OS's user setup enables `getty@tty1` and would fight a separate service for the screen. The script it runs, `packaging/pi/session`, must never offer a shell.
+- The only things `arms` may do as root are in `packaging/pi/sudoers`. `set-clock` validates its argument itself, because sudoers wildcards would let extra `date` options through.
+- Never put a default password in the image. The stock first-boot steps (disk resize, new disk ID, SSH host keys, `userconf.txt`) are left alone; only the interactive user questions are skipped.
+- To test, boot it with `qemu-system-aarch64 -M raspi3b`, using the kernel, initramfs and dtb from the boot partition. Grow the file to a power of two first. Add `initcall_blacklist=bcm2835_wdt_driver_init dwc_otg.fiq_enable=0 dwc_otg.fiq_fsm_enable=0 8250.nr_uarts=1 console=ttyS0,115200` or it hangs. The first boot changes the disk ID, so copy `cmdline.txt` out again before the second. QEMU's USB keyboard doesn't deliver keys; type through `/dev/uinput` from a serial login.
+
 ## Arch packaging
 
 `scripts/build-arch.sh` is the Arch counterpart: same vendored-venv approach (`/usr/lib/arms-tui/venv`, `/usr/bin/arms` wrapper exec'ing `venv/bin/python -m arms`). It branches on whether `makepkg` is already on `PATH`:

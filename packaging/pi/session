@@ -1,0 +1,33 @@
+#!/bin/sh
+# What runs on the Pi's screen: ARMS, and a short menu whenever ARMS exits
+# (Ctrl+Q). There is deliberately no way from here to a shell.
+
+# Ctrl+C in the menu must not kill the session; ARMS does its own key handling.
+trap : INT
+
+while :; do
+    clear
+    arms || { echo; echo "ARMS stopped with an error (see above)."; }
+
+    while :; do
+        echo
+        echo "  Today is $(date '+%A, %d %B %Y, %H:%M')"
+        echo
+        echo "  1) Start ARMS"
+        echo "  2) Shut down"
+        echo "  3) Restart"
+        echo "  4) Set the date and time"
+        echo
+        printf "  Choose 1-4: "
+        read -r choice || { sleep 1; continue; }
+        case "$choice" in
+            1) break ;;
+            2) sudo /usr/bin/systemctl poweroff; sleep 60 ;;
+            3) sudo /usr/bin/systemctl reboot; sleep 60 ;;
+            4)
+                printf "  New date and time (YYYY-MM-DD HH:MM): "
+                read -r when && sudo /usr/lib/arms-pi/set-clock "$when"
+                ;;
+        esac
+    done
+done
