@@ -21,6 +21,7 @@ from arms.screens.print_modal import PrintModal
 from arms.screens.weapons import STATUS_LABELS
 from arms.selectable import CheckableDataTable
 from arms.sortable import FilterInput
+from arms.toggle import TextSwitch
 
 _FROM_SETTING = "hand_receipt_from"
 _FILL_TO_SETTING = "hand_receipt_fill_to"  # "off", or anything else (so also unset) for on
@@ -191,7 +192,7 @@ class HandReceiptsScreen(Screen):
             )
             with Horizontal(classes="field-row"):
                 yield Label("Fill in TO with the assigned person:")
-                yield Switch(db.get_setting(self.app.conn, _FILL_TO_SETTING) != "off", id="fill_to")
+                yield TextSwitch(db.get_setting(self.app.conn, _FILL_TO_SETTING) != "off", id="fill_to")
             yield Label("Additional items (Space to include or leave out):")
             yield CheckableDataTable(id="extra_items", cursor_type="row")
             with Horizontal(classes="actions"):

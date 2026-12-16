@@ -13,6 +13,7 @@ from arms import db
 from arms.screens.personnel import format_personnel_display
 from arms.selectable import CheckableDataTable, show_count
 from arms.sortable import FilterInput
+from arms.toggle import TextSwitch
 
 
 class SignInScreen(Screen):
@@ -34,7 +35,7 @@ class SignInScreen(Screen):
                 yield Input(placeholder="Notes (optional)", id="notes")
                 with Horizontal(classes="field-row"):
                     yield Label("Send to maintenance:")
-                    yield Switch(id="send_to_maintenance")
+                    yield TextSwitch(id="send_to_maintenance")
                 yield Input(
                     placeholder="Maintenance issue (required if sending to maintenance)",
                     id="maintenance_description",

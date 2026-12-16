@@ -14,6 +14,7 @@ DROPIN=/etc/systemd/system/getty@tty1.service.d/zz-arms.conf
 SUDOERS=/etc/sudoers.d/arms-dedicated
 SYSCTL=/etc/sysctl.d/90-arms-dedicated.conf
 STATE=/var/lib/arms-dedicated   # what "disable" has to put back
+USB=/run/arms-usb               # also in arms/system.py
 
 usage() {
     cat <<'EOF'
@@ -151,7 +152,14 @@ EOF
 
     mkdir -p "$(dirname "$DROPIN")" "$STATE"
     tmp="$(mktemp)"
-    echo "$ACCOUNT ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/bin/arms-dedicated set-clock *" > "$tmp"
+    # All that this account may do as root. Where a rule ends in *, the command
+    # itself has to check what it's given.
+    rules="/usr/bin/systemctl poweroff, /usr/bin/systemctl reboot"
+    for rule in 'set-clock *' 'set-timezone *' wifi-scan 'wifi-on *' 'wifi-connect *' \
+            'wifi-forget *' 'set-address *' 'usb-mount *' usb-unmount; do
+        rules="$rules, /usr/bin/arms-dedicated $rule"
+    done
+    echo "$ACCOUNT ALL=(root) NOPASSWD: $rules" > "$tmp"
     visudo -cqf "$tmp" || die "sudo doesn't accept the rules for the $ACCOUNT account"
     install -m 440 -o root -g root "$tmp" "$SUDOERS"
     rm -f "$tmp"
@@ -232,6 +240,7 @@ session() {
     set +e
     # Ctrl+C in the menu must not end the session; ARMS handles its own keys.
     trap : INT
+    export ARMS_DEDICATED=1    # shows the System menu; see arms/system.py
     while :; do
         clear
         # Not every console restores its screen when ARMS exits, so wipe it,
@@ -261,8 +270,9 @@ session() {
     done
 }
 
-# Run as root by the ARMS account through sudo, so the argument is checked
-# strictly before anything uses it.
+# Everything from here on is run as root by the ARMS account through sudo, so
+# arguments are checked strictly before anything uses them.
+
 set_clock() {
     need_root set-clock
     [ $# -eq 1 ] || exit 2
@@ -281,11 +291,150 @@ set_clock() {
             stopped="$stopped $service"
         fi
     done
-    timedatectl set-time "$1:00" || echo "  The clock could not be set."
+    failed=
+    timedatectl set-time "$1:00" || failed=1
     # timesyncd won't let the clock start out earlier than this file, so
     # without this a date set too late couldn't be undone.
     [ ! -e /var/lib/systemd/timesync/clock ] || touch /var/lib/systemd/timesync/clock
     for service in $stopped; do systemctl start "$service"; done
+    [ -z "$failed" ] || { echo "  The clock could not be set."; exit 1; }
+}
+
+set_timezone() {
+    need_root set-timezone
+    [ $# -eq 1 ] || exit 2
+    timedatectl list-timezones | grep -qxF -- "$1" || die "unknown timezone"
+    timedatectl set-timezone "$1"
+    # Debian's own copy of the name, which timedatectl leaves alone.
+    [ ! -e /etc/timezone ] || echo "$1" > /etc/timezone
+}
+
+wifi_scan() {
+    need_root wifi-scan
+    nmcli -t -f SSID,SIGNAL,SECURITY device wifi list --rescan yes
+}
+
+# Raspberry Pi OS keeps Wi-Fi blocked until it's told the country.
+wifi_on() {
+    need_root wifi-on
+    [ $# -eq 1 ] || exit 2
+    case "$1" in [A-Z][A-Z]) ;; *) die "the country must be two letters, such as US" ;; esac
+    if command -v raspi-config >/dev/null; then
+        raspi-config nonint do_wifi_country "$1" || die "\"$1\" isn't a country Wi-Fi can be set to"
+    fi
+    if command -v rfkill >/dev/null; then rfkill unblock wifi; fi
+    nmcli radio wifi on
+}
+
+# Saved Wi-Fi networks with this name.
+wifi_profiles() {
+    for uuid in $(nmcli -g UUID connection show); do
+        [ "$(nmcli -e no -g 802-11-wireless.ssid connection show uuid "$uuid" 2>/dev/null)" != "$1" ] || echo "$uuid"
+    done
+}
+
+# The network's name and password are read from standard input, one per line:
+# arguments end up in sudo's log, and other accounts can see them.
+wifi_connect() {
+    need_root wifi-connect
+    [ $# -eq 2 ] || exit 2
+    case "$1" in open|wpa-psk|sae) ;; *) exit 2 ;; esac
+    case "$2" in yes|no) ;; *) exit 2 ;; esac
+    IFS= read -r ssid || true
+    IFS= read -r password || true
+    [ -n "$ssid" ] || die "no network name given"
+
+    old="$(wifi_profiles "$ssid")"
+    security="$1" hidden="$2"
+    set -- type wifi con-name "$ssid" ssid "$ssid" 802-11-wireless.hidden "$hidden"
+    [ "$security" = open ] || set -- "$@" 802-11-wireless-security.key-mgmt "$security"
+    added="$(nmcli connection add "$@")" || exit 1
+    new="$(printf '%s\n' "$added" | sed -n 's/.*(\([0-9a-f-]\{36\}\)).*/\1/p')"
+    [ -n "$new" ] || die "the network could not be saved"
+    # nmcli trims spaces in this file and takes backslashes as escapes.
+    if ! printf '802-11-wireless-security.psk:%s\n' "$password" | sed 's/\\/\\\\/g; s/ /\\040/g' \
+            | nmcli --wait 45 connection up uuid "$new" passwd-file /dev/stdin >/dev/null; then
+        nmcli connection delete uuid "$new" >/dev/null
+        exit 1
+    fi
+    # Only now that the new settings are known to work.
+    for uuid in $old; do nmcli connection delete uuid "$uuid" >/dev/null; done
+}
+
+wifi_forget() {
+    need_root wifi-forget
+    [ $# -eq 1 ] || exit 2
+    [ "$(nmcli -g GENERAL.TYPE device show "$1" 2>/dev/null)" = wifi ] || die "that isn't a Wi-Fi device"
+    uuid="$(nmcli -g GENERAL.CON-UUID device show "$1")"
+    [ -n "$uuid" ] || die "that device isn't connected to a network"
+    nmcli connection delete uuid "$uuid" >/dev/null
+}
+
+# set-address DEVICE auto
+# set-address DEVICE ADDRESS/PREFIX GATEWAY DNS[,DNS...]   ("" for none)
+set_address() {
+    need_root set-address
+    [ $# -eq 2 ] || [ $# -eq 4 ] || exit 2
+    device="$1"
+    case "$2$#" in
+        auto2) method=auto address= gateway= dns= ;;
+        *4) method=manual address="$2" gateway="$3" dns="$4" ;;
+        *) exit 2 ;;
+    esac
+    case "$address$gateway$dns" in *[!0-9./,]*) die "that isn't a valid address" ;; esac
+
+    type="$(nmcli -g GENERAL.TYPE device show "$device" 2>/dev/null)" || die "no such network device"
+    case "$(nmcli -g GENERAL.STATE device show "$device")" in
+        10\ *) die "that connection is managed by another program, not NetworkManager" ;;
+    esac
+    uuid="$(nmcli -g GENERAL.CON-UUID device show "$device")"
+    case "$type" in
+        wifi) [ -n "$uuid" ] || die "connect to a Wi-Fi network first" ;;
+        ethernet)
+            # Without a connection (say, because nothing hands out addresses
+            # there) there's no profile to change, so use one of our own.
+            name="ARMS $device"
+            [ -n "$uuid" ] || uuid="$(nmcli -g connection.uuid connection show id "$name" 2>/dev/null | head -n 1)"
+            if [ -z "$uuid" ]; then
+                nmcli connection add type ethernet con-name "$name" ifname "$device" \
+                    connection.autoconnect-priority 10 >/dev/null
+                uuid="$(nmcli -g connection.uuid connection show id "$name" | head -n 1)"
+            fi ;;
+        *) die "that kind of network device can't be set up here" ;;
+    esac
+    nmcli connection modify uuid "$uuid" ipv4.method "$method" ipv4.addresses "$address" \
+        ipv4.gateway "$gateway" ipv4.dns "$dns"
+    nmcli --wait 45 connection up uuid "$uuid" ifname "$device" >/dev/null \
+        || die "the settings were saved, but the connection doesn't work yet"
+}
+
+# Mounts a USB drive's partition (such as sdb1) so that only the ARMS account
+# can use it. The checks keep it away from any disk the system itself uses,
+# which can also be on USB.
+usb_mount() {
+    need_root usb-mount
+    [ $# -eq 1 ] || exit 2
+    case "$1" in ""|*[!a-z0-9]*) die "no such drive" ;; esac
+    [ -b "/dev/$1" ] || die "no such drive"
+    usb_unmount
+    disk="$(lsblk -ndo PKNAME "/dev/$1")"
+    disk="${disk:-$1}"
+    [ "$(lsblk -ndo TRAN "/dev/$disk")" = usb ] || die "that isn't a USB drive"
+    [ -z "$(lsblk -nro MOUNTPOINT "/dev/$disk" | tr -d '[:space:]')" ] || die "that drive is in use"
+    format="$(lsblk -ndo FSTYPE "/dev/$1")"
+    case "$format" in vfat|exfat) ;; *) die "the drive must be formatted as FAT32 or exFAT" ;; esac
+    mkdir -p "$USB"
+    if ! mount -t "$format" -o "nosuid,nodev,noexec,umask=077,uid=$(id -u "$ACCOUNT"),gid=$(id -g "$ACCOUNT")" \
+            "/dev/$1" "$USB"; then
+        rmdir "$USB"
+        die "the drive could not be opened"
+    fi
+}
+
+usb_unmount() {
+    need_root usb-unmount
+    if mountpoint -q "$USB"; then umount "$USB"; fi
+    [ ! -d "$USB" ] || rmdir "$USB"
 }
 
 command="${1:-}"
@@ -299,6 +448,14 @@ case "$command" in
         else echo "This is not a dedicated ARMS system."; exit 1; fi ;;
     session) session ;;
     set-clock) set_clock "$@" ;;
+    set-timezone) set_timezone "$@" ;;
+    wifi-scan) wifi_scan ;;
+    wifi-on) wifi_on "$@" ;;
+    wifi-connect) wifi_connect "$@" ;;
+    wifi-forget) wifi_forget "$@" ;;
+    set-address) set_address "$@" ;;
+    usb-mount) usb_mount "$@" ;;
+    usb-unmount) usb_unmount ;;
     -h|--help|help) usage ;;
     *) usage >&2; exit 2 ;;
 esac

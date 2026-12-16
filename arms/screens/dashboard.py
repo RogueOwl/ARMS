@@ -8,7 +8,7 @@ from textual.containers import Grid, Vertical
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Static
 
-from arms import db
+from arms import db, system
 
 
 class DashboardScreen(Screen):
@@ -37,6 +37,8 @@ class DashboardScreen(Screen):
                 yield Button("Branding", id="branding")
                 yield Button("Printers", id="printers")
                 yield Button("Backups", id="backups")
+                if system.is_dedicated():
+                    yield Button("System", id="system")
                 yield Button("Log Out", id="logout", variant="error")
         yield Footer()
 
@@ -107,6 +109,7 @@ class DashboardScreen(Screen):
         from arms.screens.printers import PrintersScreen
         from arms.screens.signin import SignInScreen
         from arms.screens.signout import SignOutScreen
+        from arms.screens.system import SystemScreen
         from arms.screens.weapons import WeaponsScreen
 
         screens = {
@@ -122,6 +125,7 @@ class DashboardScreen(Screen):
             "branding": BrandingScreen,
             "printers": PrintersScreen,
             "backups": BackupsScreen,
+            "system": SystemScreen,
         }
         screen_cls = screens.get(button_id)
         if screen_cls is not None:

@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import os
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from arms import backup as _backup
 from arms import branding as _branding
 from arms import db as _db
 from arms import storage as _storage
+from arms import system as _system
 from arms.app import ArmsApp
 from arms.screens.optics import AssignOpticModal
 
@@ -2521,3 +2523,259 @@ def test_shared_folder_access_and_permissions(tmp_path):
         assert _mode(folder / "arms.db") == db_mode
         assert _mode(folder / "backups") == folder_mode
         assert _mode(automatic) == _mode(manual) == (0o660 if folder == shared else 0o600)
+
+
+@contextlib.contextmanager
+def _fake_system(folder: Path, monkeypatch):
+    """Makes ARMS think it's on a dedicated system, with stand-ins for every
+    command arms/system.py runs. Like _fake_cups(), any test that opens the
+    System menu must use this, or it could reconfigure or shut down the real
+    computer. `sudo` logs its arguments and standard input to `folder`/log."""
+    (folder / "timezone").write_text("Etc/UTC")
+    (folder / "wlan").write_text("unavailable:")
+    scripts = {
+        "sudo": f'cd "{folder}"\necho "run: $*" >> log\nshift 2\ncase "$1" in\n'
+        "set-timezone) printf %s \"$2\" > timezone ;;\n"
+        "wifi-on) echo disconnected: > wlan ;;\n"
+        "wifi-scan) printf 'Arms\\\\: [Room]:40:WPA2\\nArms\\\\: [Room]:70:WPA2\\n:90:\\nCorp:80:WPA2 802.1X\\n' ;;\n"
+        "wifi-connect) cat > stdin; if grep -q wrongpass stdin; then\n"
+        "echo 'Error: Timeout expired (45 seconds)' >&2; exit 1; fi\n"
+        "echo 'connected:Arms\\: [Room]' > wlan ;;\n"
+        "wifi-forget) echo disconnected: > wlan ;;\n"
+        "set-address) if [ -e denied ]; then echo 'sudo: a password is required' >&2; exit 1; fi ;;\n"
+        "esac\n",
+        "nmcli": f'cd "{folder}"\ncase "$*" in\n'
+        '*"DEVICE,TYPE,STATE,CONNECTION device") echo "eth0:ethernet:connected:Wired 1"\n'
+        'echo "wlan0:wifi:$(cat wlan)"; echo "lo:loopback:unmanaged:" ;;\n'
+        "*'device show eth0') printf 'GENERAL.HWADDR:AA:BB:CC:DD:EE:FF\\nGENERAL.CON-UUID:u1\\n"
+        "IP4.ADDRESS[1]:10.0.0.5/24\\nIP4.GATEWAY:10.0.0.1\\nIP4.DNS[1]:10.0.0.2\\nIP4.DNS[2]:10.0.0.3\\n' ;;\n"
+        "*'device show wlan0') if grep -q ^connected wlan; then\n"
+        "printf 'GENERAL.CON-UUID:u2\\nIP4.ADDRESS[1]:10.1.0.5/24\\n'; fi ;;\n"
+        "*ipv4.method*) echo auto ;;\nesac\n",
+        "timedatectl": f'cd "{folder}"\ncase "$*" in\n'
+        "*Timezone*) cat timezone ;;\n*NTP*) echo no ;;\n"
+        "list-timezones) printf 'America/New_York\\nAsia/Seoul\\nEtc/UTC\\n' ;;\nesac\n",
+        "ip": 'echo \'[{"ifname":"eth0","addr_info":[{"family":"inet","local":"10.0.0.5"}]}]\'\n',
+        # sdb is a USB disk the system runs from, so it must not be offered.
+        "lsblk": "cat <<'X'\n"
+        '{"blockdevices": [{"name":"sda","tran":"sata","fstype":"vfat","label":null,"size":"1G","mountpoint":null},'
+        '{"name":"sdb","tran":"usb","fstype":null,"label":null,"size":"9G","mountpoint":null,"children":['
+        '{"name":"sdb1","tran":null,"fstype":"vfat","label":"boot","size":"1G","mountpoint":null},'
+        '{"name":"sdb2","tran":null,"fstype":"ext4","label":null,"size":"8G","mountpoint":"/"}]},'
+        '{"name":"sdc","tran":"usb","fstype":null,"label":null,"size":"4G","mountpoint":null,"children":['
+        '{"name":"sdc1","tran":null,"fstype":"exfat","label":"STICK","size":"4G","mountpoint":null}]}]}\nX\n',
+    }
+    for name, body in scripts.items():
+        (folder / name).write_text("#!/bin/sh\n" + body)
+        (folder / name).chmod(0o755)
+    (folder / "usb").mkdir()
+    # Set first so that monkeypatch restores it after set_timezone() changes it.
+    monkeypatch.setenv("TZ", "Etc/UTC")
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("ARMS_DEDICATED", "1")
+    monkeypatch.setattr(_system, "USB_DIR", folder / "usb")
+    try:
+        yield
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_system_menu(monkeypatch, tmp_path):
+    with _redirected_banner_path(), _fake_system(tmp_path, monkeypatch):
+        asyncio.run(_run_system_menu(tmp_path))
+
+
+def test_system_menu_only_on_dedicated_systems(monkeypatch):
+    monkeypatch.delenv("ARMS_DEDICATED", raising=False)
+
+    async def run():
+        with tempfile.TemporaryDirectory() as tmp:
+            app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+            async with app.run_test(size=(80, 24)) as pilot:
+                app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+                await pilot.pause()
+                assert not app.screen.query("#system")
+
+    with _redirected_banner_path():
+        asyncio.run(run())
+
+
+async def _run_system_menu(folder: Path):
+    """Network, clock, USB backup and power, on an 80x24 terminal."""
+    app = ArmsApp(db_path=folder / "arms_test.db")
+    async with app.run_test(size=(80, 24)) as pilot:
+
+        async def settle():
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+        async def press(button_id):
+            await _press(app, pilot, button_id)
+            await settle()
+
+        def error():
+            return str(app.screen.query_one("#system_error", Label).render())
+
+        def log():
+            return (folder / "log").read_text().replace("run: -n /usr/bin/", "").splitlines()
+
+        def check_buttons():
+            for button in app.screen.query(Button):
+                if button.display:
+                    assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+
+        app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+        await pilot.pause()
+        check_buttons()
+        await press("system")
+        menu = app.screen
+        check_buttons()
+        assert "10.0.0.5 (eth0)" in str(menu.query_one("#overview", Static).render())
+
+        # Wi-Fi is off at first, so it asks for the country.
+        await press("network")
+        network = app.screen
+        table = network.query_one("#network_table", DataTable)
+        check_buttons()
+        assert table.row_count == 2
+        assert table.get_row_at(0)[:7] == [
+            "Wired", "Connected", "Wired 1", "10.0.0.5/24", "Automatic", "10.0.0.1", "10.0.0.2, 10.0.0.3",
+        ]  # fmt: skip
+        await press("wifi")
+        app.screen.query_one("#country", Input).value = "us"
+        await press("turn_on")
+        assert log()[-2:] == ["arms-dedicated wifi-on US", "arms-dedicated wifi-scan"]
+        check_buttons()
+        # Once per name, and not the hidden one.
+        assert [(n.ssid, n.signal) for n in app.screen._networks.values()] == [("Corp", 80), ("Arms: [Room]", 70)]
+
+        app.screen.query_one("#network", Select).value = "Corp"
+        await pilot.pause()
+        await press("connect")
+        assert "user name or certificate" in error()
+        app.screen.query_one("#network", Select).value = "Arms: [Room]"
+        await pilot.pause()
+        app.screen.query_one("#password", Input).value = "short"
+        await press("connect")
+        assert "8 to 63" in error()
+        app.screen.query_one("#password", Input).value = "wrongpass"
+        await press("connect")
+        assert "Check the password" in error()
+        app.screen.query_one("#password", Input).value = " right pass"
+        await press("connect")
+        assert app.screen is network
+        assert (folder / "stdin").read_text() == "Arms: [Room]\n right pass\n"
+        assert log()[-1] == "arms-dedicated wifi-connect wpa-psk no", "the password must not be an argument"
+        assert table.get_row_at(1)[1:4] == ["Connected", "Arms: [Room]", "10.1.0.5/24"]
+
+        # Address: a mistake is caught before anything is changed.
+        table.move_cursor(row=0)
+        await press("address")
+        assert not app.screen.query_one("#address").display
+        app.screen.query_one("#method", Select).value = "fixed"
+        await pilot.pause()
+        check_buttons()
+        app.screen.query_one("#gateway", Input).value = "10.9.0.1"
+        before = log()
+        await press("save")
+        assert "same network" in error() and log() == before
+        app.screen.query_one("#gateway", Input).value = "10.0.0.1"
+        app.screen.query_one("#mask", Input).value = "255.255.255.0"
+        (folder / "denied").touch()
+        await press("save")
+        assert "arms-dedicated enable" in error()
+        await press("save")
+        (folder / "denied").unlink()
+        await press("save")
+        assert app.screen is network
+        assert log()[-1] == "arms-dedicated set-address eth0 10.0.0.5/24 10.0.0.1 10.0.0.2,10.0.0.3"
+
+        await press("forget")
+        assert "Select a Wi-Fi connection" in error()
+        table.move_cursor(row=1)
+        await press("forget")
+        await press("confirm")
+        assert log()[-1] == "arms-dedicated wifi-forget wlan0"
+        assert table.get_row_at(1)[1] == "Disconnected"
+        await press("back")
+
+        # Only what was edited is changed, and ARMS uses the new timezone at once.
+        await press("clock")
+        check_buttons()
+        timezone = app.screen.query_one("#timezone", Input)
+        assert timezone.value == "Etc/UTC"
+        timezone.value = "seo"
+        await press("save")
+        assert "Pick a timezone" in error()
+        timezone.focus()
+        await pilot.press("down", "enter")
+        assert timezone.value == "Asia/Seoul"
+        await press("save")
+        assert app.screen is menu
+        assert log()[-1] == "arms-dedicated set-timezone Asia/Seoul"
+        assert time.strftime("%z") == "+0900"
+        await press("clock")
+        app.screen.query_one("#when", Input).value = "2026-01-31 14:30"
+        await press("save")
+        assert log()[-1] == "arms-dedicated set-clock 2026-01-31 14:30"
+
+        # USB backup: the only drive is preselected, and it's always unmounted.
+        await press("usb_backup")
+        check_buttons()
+        assert app.screen.query_one("#drive", Select).value == "sdc1"
+        await press("back_up")
+        assert app.screen is menu
+        assert log()[-2:] == ["arms-dedicated usb-mount sdc1", "arms-dedicated usb-unmount"]
+        assert len(list((folder / "usb").glob("arms-*.db"))) == 1
+        (folder / "usb").rename(folder / "gone")
+        await press("usb_backup")
+        await press("back_up")
+        assert "doesn't exist" in error() and log()[-1] == "arms-dedicated usb-unmount"
+        await press("cancel")
+
+        await press("shut_down")
+        await press("cancel")
+        assert "systemctl poweroff" not in log()
+        await press("shut_down")
+        await press("confirm")
+        assert log()[-1] == "systemctl poweroff"
+        await press("back")
+
+        # Network settings are for administrators only.
+        salt, password_hash = _auth.hash_password("secretpass")
+        _db.create_user(app.conn, "bob", password_hash, salt)
+        app.login(_db.get_user_by_username(app.conn, "bob"))
+        await pilot.pause()
+        await press("system")
+        assert not app.screen.query_one("#network").display
+
+
+def test_switches_show_their_state_as_text():
+    """The Linux console can't show Textual's own Switch (see arms/toggle.py)."""
+    from textual.widgets import Switch
+
+    async def run():
+        with tempfile.TemporaryDirectory() as tmp:
+            app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+            async with app.run_test(size=(100, 50)) as pilot:
+                app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+                await pilot.pause()
+
+                def shown(switch):
+                    return "".join(segment.text for segment in switch.render_line(0))
+
+                for path in (["signin"], ["hand_receipts"], ["armorers", "add"]):
+                    for button in path:
+                        await _press(app, pilot, button)
+                    switch = app.screen.query_one(Switch)
+                    switch.focus()
+                    for _ in range(2):
+                        await pilot.pause()
+                        assert ("[On ]" if switch.value else "[Off]") == shown(switch), path
+                        await pilot.press("enter")
+                    await _press(app, pilot, "cancel" if len(path) > 1 else "back")
+
+    with _redirected_banner_path():
+        asyncio.run(run())

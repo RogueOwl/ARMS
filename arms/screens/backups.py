@@ -12,7 +12,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
 
-from arms import backup
+from arms import backup, system
 from arms.sortable import SortableDataTable
 
 
@@ -34,6 +34,8 @@ class BackupsScreen(Screen):
             yield Label("", id="backup_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
                 yield Button("Back Up Now", id="backup_now", variant="primary")
+                if system.is_dedicated():
+                    yield Button("To USB...", id="usb_backup")
                 yield Button("Back", id="back")
         yield Footer()
 
@@ -64,6 +66,10 @@ class BackupsScreen(Screen):
             self.app.pop_screen()
         elif event.button.id == "backup_now":
             self._back_up()
+        elif event.button.id == "usb_backup":
+            from arms.screens.system import UsbBackupModal
+
+            self.app.push_screen(UsbBackupModal())
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._back_up()

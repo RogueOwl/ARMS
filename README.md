@@ -63,6 +63,7 @@ but not a command line. It needs systemd and `sudo`.
 
 - **Existing records** in `/opt/arms` are used as they are. If there are none
   yet, it offers to copy in an older database that's still in your home folder. For one somewhere else, add `--import /path/to/arms.db`.
+- **System menu:** ARMS's Dashboard gets a **System** button, described below.
 - **Getting to Linux:** other accounts can still log in with Ctrl+Alt+F2 (and
   Ctrl+Alt+F1 goes back to ARMS), or over SSH. Make sure you know the password
   of one that can use `sudo` first.
@@ -72,6 +73,25 @@ but not a command line. It needs systemd and `sudo`.
   the normal login back. The records stay in `/opt/arms`.
 
 The Raspberry Pi image below is already set up this way.
+
+**System**, on the Dashboard of a dedicated system, shows the computer's
+address, clock, disk space and versions, and has:
+
+- **Network** (administrators only): connect to Wi-Fi, or switch a connection
+  between an automatic (DHCP) and a fixed address. It also shows the MAC
+  addresses, which a network's administrators may ask for. This needs
+  NetworkManager, which Raspberry Pi OS and Fedora use by default; on Debian and
+  Arch you may have to install it. Networks that need a user name or certificate
+  (802.1X) have to be set up from a Linux login.
+- **Date and Time**, including the timezone. With a network connection, the
+  computer normally corrects its clock by itself.
+- **Back Up to USB**: copies the database to a FAT32 or exFAT drive, and says
+  when it's safe to unplug. It's on the Backups screen too.
+- **Restart** and **Shut Down**.
+
+If ARMS says it isn't allowed to change something, for instance because the
+computer was set up with an older version, run `sudo arms-dedicated enable`
+again.
 
 ### Raspberry Pi image
 
@@ -94,6 +114,8 @@ OS Lite with ARMS and CUPS added, for any Pi with a 64-bit processor (Pi 3, 4,
   optional battery). Without a network, the date picks up from where it was
   when the Pi was last on, so sign-outs would get the wrong date until you set
   it from the menu.
+- **Wi-Fi** is off until you choose **System > Network > Wi-Fi** in ARMS and
+  enter your country.
 - **Maintenance login:** `ARMS_PI_PASSWORD` sets the password of the `pi`
   account, which can use `sudo`. Press Ctrl+Alt+F2 to log in and Ctrl+Alt+F1 to
   go back to ARMS. Without it, nobody can log in to Linux, unless you put a

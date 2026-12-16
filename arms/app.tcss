@@ -32,7 +32,7 @@ Screen {
 }
 
 /* Print-system and backup messages can run longer than one line. */
-#print_error, #backup_error {
+#print_error, #backup_error, #system_error {
     width: 100%;
     height: auto;
     min-height: 1;
@@ -92,6 +92,11 @@ Input.filter {
     margin-bottom: 1;
 }
 
+/* Level with the text inside the switch's border. */
+.field-row Label {
+    margin: 1 1 0 0;
+}
+
 .actions {
     height: auto;
     margin-top: 1;
@@ -116,7 +121,7 @@ Input.filter {
     margin-bottom: 0;
 }
 
-#driver_suggestions {
+#driver_suggestions, #timezone_suggestions {
     height: auto;
     max-height: 6;
 }

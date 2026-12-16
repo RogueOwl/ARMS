@@ -15,6 +15,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Sta
 
 from arms import auth, db
 from arms.sortable import SortableDataTable
+from arms.toggle import TextSwitch
 
 
 class AddArmorerModal(ModalScreen[bool]):
@@ -26,7 +27,7 @@ class AddArmorerModal(ModalScreen[bool]):
             yield Input(placeholder="Confirm password", password=True, id="confirm")
             with Horizontal(classes="field-row"):
                 yield Label("Administrator:")
-                yield Switch(id="is_admin")
+                yield TextSwitch(id="is_admin")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
                 yield Button("Add", variant="primary", id="add")
