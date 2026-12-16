@@ -22,6 +22,12 @@ and a terminal - no desktop environment or GUI libraries required.
 sudo apt install ./arms-tui_<version>_<arch>.deb
 ```
 
+Use the `amd64` file on an ordinary PC and the `arm64` file on a Raspberry
+Pi. The Pi needs the 64-bit Raspberry Pi OS based on Debian 13 (trixie):
+`dpkg --print-architecture` should say `arm64`, and `/etc/os-release` should
+say `trixie`. The package installs on Debian 12 (bookworm) but won't start
+there.
+
 The package bundles its own private virtualenv under `/usr/lib/arms-tui`
 (including Textual), so it has no `python3-textual`-style dependency on
 Debian's repos - just `python3 (>= 3.9)`, which is already on the system.
@@ -36,7 +42,11 @@ ABI-matched to a Debian system):
 ./scripts/build-deb.sh
 ```
 
-The built package lands in `dist/`.
+The built package lands in `dist/`. It's built for the machine's own
+architecture, so running this on a Pi gives an `arm64` package. To build that
+on a PC instead, set `ARMS_DEB_ARCH=arm64`, which needs QEMU emulation
+(`qemu-user-static` and its binfmt support) installed. For Debian 12, set
+`ARMS_DEB_BUILD_IMAGE=debian:bookworm`.
 
 ### From an Arch package
 

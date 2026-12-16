@@ -168,6 +168,10 @@ There is still no real migration framework — `_migrate_legacy_schema()` is a g
 
 This is why `[tool.setuptools.package-data] arms = ["app.tcss"]` exists in `pyproject.toml`: a non-editable `pip install` (which is what happens inside the venv the .deb ships) drops non-`.py` files unless they're declared as package data. An editable dev install (`pip install -e .`) masks this because it symlinks back to the source tree, so if ARMS ever gains another non-Python data file, it must be added to that `package-data` list or the packaged app will throw `StylesheetError`/similar at runtime despite dev and `pytest` working fine.
 
+It builds `amd64` and `arm64` (Raspberry Pi), defaulting to the host's architecture; `ARMS_DEB_ARCH` overrides it. CI builds each natively (`build-deb` matrix, with `ubuntu-24.04-arm` for arm64), so emulation is only needed for a local cross-build. The script always passes `--platform`, because an earlier cross-build leaves the other architecture's `debian:stable` image behind under the same tag. 32-bit Raspberry Pi OS isn't supported. `test_printers_screen` fails under QEMU because its `settle()` doesn't wait long enough there; it's not an ARM bug.
+
+The package only runs on the Debian release it was built on, because the copied interpreter needs that release's glibc and Python standard library. `Depends: python3 (>= 3.9)` doesn't express this, so a trixie build installs on bookworm and then fails with `GLIBC_2.38 not found`. `ARMS_DEB_BUILD_IMAGE=debian:bookworm` makes one that works there, but under the same filename.
+
 When changing packaging, validate inside a container rather than trusting `dpkg-deb --build` succeeding — a build can produce a structurally valid `.deb` that still fails to run for reasons like the one above. The pattern that caught it: install the `.deb` in a clean `debian:stable` container, then drive the *installed* venv's `arms.app.ArmsApp` through `app.run_test()` (same Pilot technique as `tests/test_smoke.py`) rather than just `import`-checking it.
 
 ## Arch packaging

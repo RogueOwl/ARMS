@@ -20,7 +20,15 @@ jobs:
         run: pytest tests/ -v
 
   build-deb:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
 
@@ -30,10 +38,12 @@ jobs:
 
       - name: Build .deb
         run: ./scripts/build-deb.sh
+        env:
+          ARMS_DEB_ARCH: ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: arms-tui-deb
+          name: arms-tui-deb-${{ matrix.arch }}
           path: dist/*.deb
 
   build-arch:

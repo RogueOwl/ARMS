@@ -3,11 +3,22 @@
 # under /usr/lib/arms-tui, with a thin /usr/bin/arms launcher. Built and
 # packaged inside a Debian container so dpkg-deb and the venv's copied
 # interpreter are ABI-matched to a real Debian system.
+#
+# Builds for this machine's architecture unless ARMS_DEB_ARCH says otherwise
+# (e.g. ARMS_DEB_ARCH=arm64 for a Raspberry Pi). Building for another
+# architecture runs the container under emulation, which needs QEMU
+# registered with binfmt_misc.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$REPO_ROOT/dist"
 BUILD_IMAGE="${ARMS_DEB_BUILD_IMAGE:-debian:stable}"
+
+case "${ARMS_DEB_ARCH:-$(uname -m)}" in
+    amd64|x86_64) ARCH=amd64 ;;
+    arm64|aarch64) ARCH=arm64 ;;
+    *) echo "error: unsupported architecture '${ARMS_DEB_ARCH:-$(uname -m)}' (use amd64 or arm64)" >&2; exit 1 ;;
+esac
 
 if command -v docker >/dev/null 2>&1; then
     RUNTIME=docker
@@ -23,7 +34,10 @@ VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml',
 
 mkdir -p "$DIST_DIR"
 
+# Always pass --platform: a local copy of the image may be for another
+# architecture, left over from an earlier cross-build.
 "$RUNTIME" run --rm \
+    --platform "linux/$ARCH" \
     -v "$REPO_ROOT:/src:ro" \
     -v "$DIST_DIR:/out" \
     -e VERSION="$VERSION" \
