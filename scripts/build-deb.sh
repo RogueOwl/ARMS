@@ -75,7 +75,9 @@ EOF
         install -m 755 /src/packaging/postinst /src/packaging/prerm "$PKGROOT/DEBIAN/"
         install -m 644 /src/packaging/copyright "$PKGROOT/usr/share/doc/arms-tui/copyright"
 
-        sed -e "s/__VERSION__/$VERSION/" -e "s/__ARCH__/$ARCH/" \
+        # 1.0.0rc1 becomes 1.0.0~rc1, which sorts before 1.0.0. Not in the file
+        # name, because GitHub changes a ~ in there.
+        sed -e "s/__VERSION__/${VERSION/rc/\~rc}/" -e "s/__ARCH__/$ARCH/" \
             /src/packaging/control.in > "$PKGROOT/DEBIAN/control"
 
         DEB_PATH="/out/arms-tui_${VERSION}_${ARCH}.deb"

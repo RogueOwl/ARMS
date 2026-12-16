@@ -43,13 +43,18 @@ mkdir -p "$DIST_DIR"
         export ARMS_SRC=/build-src
         export PIP_DISABLE_PIP_VERSION_CHECK=1
 
-        sed "s/__VERSION__/$VERSION/" /build-src/packaging/arms-tui.spec.in > /build-src/packaging/arms-tui.spec
+        # 1.0.0rc1 becomes 1.0.0~rc1, which sorts before 1.0.0.
+        sed "s/__VERSION__/${VERSION/rc/\~rc}/" /build-src/packaging/arms-tui.spec.in > /build-src/packaging/arms-tui.spec
 
         rpmbuild -bb --quiet \
             --define "_topdir /rpmbuild" \
             /build-src/packaging/arms-tui.spec
 
-        mv /rpmbuild/RPMS/*/arms-tui-*.rpm /out/
+        # Not in the file name, because GitHub changes a ~ in there.
+        for rpm in /rpmbuild/RPMS/*/arms-tui-*.rpm; do
+            name="$(basename "$rpm")"
+            mv "$rpm" "/out/${name/\~/}"
+        done
         chown --reference=/out /out/arms-tui-*.rpm
         echo "Built: $(ls /out/arms-tui-*.rpm)"
     '

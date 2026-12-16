@@ -207,6 +207,10 @@ When changing packaging, validate inside a container rather than trusting `dpkg-
 - Never put a default password in the image. The stock first-boot steps (disk resize, new disk ID, SSH host keys, `userconf.txt`) are left alone; only the interactive user questions are skipped.
 - To test, boot it with `scripts/test-pi-image.sh` (QEMU's Pi 3), which explains the kernel options it needs. QEMU's emulated Pi drops USB keyboard input with either USB driver, so it's driven through the serial console. Real hardware is still the only check on the keyboard, HDMI, Wi-Fi and power-off.
 
+## Release candidates
+
+`pyproject.toml` says `1.0.0rc1` (tag `v1.0.0-RC1`, marked as a pre-release on GitHub). The .deb and RPM carry it as `1.0.0~rc1`, because `1.0.0rc1` would sort *after* `1.0.0` there and block the upgrade to the final version; the file names leave the `~` out. Arch's `vercmp` gets `1.0.0rc1` right as it is. Candidates don't go to the AUR.
+
 ## Arch packaging
 
 `scripts/build-arch.sh` is the Arch counterpart: same vendored-venv approach (`/usr/lib/arms-tui/venv`, `/usr/bin/arms` wrapper exec'ing `venv/bin/python -m arms`). It branches on whether `makepkg` is already on `PATH`:
