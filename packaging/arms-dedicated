@@ -15,6 +15,7 @@ SUDOERS=/etc/sudoers.d/arms-dedicated
 SYSCTL=/etc/sysctl.d/90-arms-dedicated.conf
 STATE=/var/lib/arms-dedicated   # what "disable" has to put back
 USB=/run/arms-usb               # also in arms/system.py
+UPDATE_LOG=/run/arms-update.log # also in arms/system.py
 
 usage() {
     cat <<'EOF'
@@ -37,6 +38,7 @@ die() { echo "error: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || die "run this as root, e.g. sudo arms-dedicated $1"; }
 has_kmscon() { [ -e /usr/lib/systemd/system/kmsconvt@.service ]; }
 systemd_running() { [ -d /run/systemd/system ]; }
+updating() { systemctl --quiet is-active arms-update.service; }
 
 ask() {
     printf '%s [y/N] ' "$1"
@@ -54,6 +56,22 @@ data_folder() {
 ARMS keeps its data in $DATA. To let an account use ARMS:
   sudo usermod -aG $GROUP NAME    (then log out and back in)
 EOF
+}
+
+# All that the ARMS account may do as root. Where a rule ends in *, the command
+# itself has to check what it's given.
+write_rules() {
+    tmp="$(mktemp)"
+    rules="/usr/bin/systemctl poweroff, /usr/bin/systemctl reboot"
+    for rule in 'set-clock *' 'set-timezone *' wifi-scan 'wifi-on *' 'wifi-connect *' \
+            'wifi-forget *' 'set-address *' 'usb-mount *' usb-unmount \
+            'set-ssh on' 'set-ssh off' update-linux 'update-arms *'; do
+        rules="$rules, /usr/bin/arms-dedicated $rule"
+    done
+    echo "$ACCOUNT ALL=(root) NOPASSWD: $rules" > "$tmp"
+    visudo -cqf "$tmp" || die "sudo doesn't accept the rules for the $ACCOUNT account"
+    install -m 440 -o root -g root "$tmp" "$SUDOERS"
+    rm -f "$tmp"
 }
 
 # Copies through SQLite, so it's safe even if ARMS has the file open.
@@ -151,18 +169,7 @@ EOF
     done
 
     mkdir -p "$(dirname "$DROPIN")" "$STATE"
-    tmp="$(mktemp)"
-    # All that this account may do as root. Where a rule ends in *, the command
-    # itself has to check what it's given.
-    rules="/usr/bin/systemctl poweroff, /usr/bin/systemctl reboot"
-    for rule in 'set-clock *' 'set-timezone *' wifi-scan 'wifi-on *' 'wifi-connect *' \
-            'wifi-forget *' 'set-address *' 'usb-mount *' usb-unmount; do
-        rules="$rules, /usr/bin/arms-dedicated $rule"
-    done
-    echo "$ACCOUNT ALL=(root) NOPASSWD: $rules" > "$tmp"
-    visudo -cqf "$tmp" || die "sudo doesn't accept the rules for the $ACCOUNT account"
-    install -m 440 -o root -g root "$tmp" "$SUDOERS"
-    rm -f "$tmp"
+    write_rules
 
     # Kernel messages would otherwise be drawn over ARMS.
     echo "kernel.printk = 1 4 1 7" > "$SYSCTL"
@@ -257,6 +264,13 @@ session() {
             echo
             printf "  Choose 1-4: "
             read -r choice || { sleep 1; continue; }
+            case "$choice" in
+                [123])
+                    if updating; then
+                        echo "  Updates are still being installed. Try again in a few minutes."
+                        continue
+                    fi ;;
+            esac
             case "$choice" in
                 1) break ;;
                 2) sudo -n /usr/bin/systemctl poweroff && sleep 60 ;;
@@ -437,12 +451,160 @@ usb_unmount() {
     [ ! -d "$USB" ] || rmdir "$USB"
 }
 
+set_ssh() {
+    need_root set-ssh
+    [ $# -eq 1 ] || exit 2
+    # Debian and Fedora call it differently.
+    if systemctl cat ssh.service >/dev/null 2>&1; then service=ssh; else service=sshd; fi
+    systemctl cat $service.service >/dev/null 2>&1 || die "the SSH server isn't installed"
+    case "$1" in
+        on)
+            ssh-keygen -A >/dev/null    # only makes keys that don't exist yet
+            systemctl --quiet enable --now $service.service ;;
+        off)
+            systemctl --quiet disable --now $service.service
+            # The other way to have it on.
+            if systemctl cat $service.socket >/dev/null 2>&1; then
+                systemctl --quiet disable --now $service.socket
+            fi ;;
+        *) exit 2 ;;
+    esac
+}
+
+# Updates run as a service of their own, so that they finish even if ARMS is
+# closed meanwhile. SIGCONT does nothing, so that a shutdown waits for them too.
+start_update() {
+    need_root update-linux
+    if updating; then die "updates are already being installed"; fi
+    if [ $# -eq 0 ] && ! command -v apt-get >/dev/null && ! command -v dnf >/dev/null; then
+        # A new Python would stop ARMS from starting until its own package is rebuilt.
+        die "on this Linux, updates have to be installed from a Linux login"
+    fi
+    rm -f "$UPDATE_LOG"
+    systemd-run --quiet --collect --unit=arms-update \
+        -p "StandardOutput=append:$UPDATE_LOG" -p StandardError=inherit \
+        -p KillSignal=SIGCONT -p TimeoutStopSec=15min \
+        /usr/bin/arms-dedicated run-update "$@"
+}
+
+# "NAME VERSION ARCHITECTURE" of a package file.
+describe_package() {
+    case "$1" in
+        *.deb) dpkg-deb --showformat '${Package} ${Version} ${Architecture}\n' --show "$1" ;;
+        *.rpm) rpm -qp --qf '%{NAME} %{VERSION} %{ARCH}\n' "$1" ;;
+        *) bsdtar -xOqf "$1" .PKGINFO | awk -F' = ' '{ v[$1] = $2 }
+                END { sub(/-[^-]*$/, "", v["pkgver"]); print v["pkgname"], v["pkgver"], v["arch"] }' ;;
+    esac 2>/dev/null
+}
+
+# Installs the newest ARMS package on a USB drive, if it's newer than this one.
+# That trusts whoever is logged in to ARMS as an administrator and can plug in
+# a drive: a package can do anything as root.
+update_arms() {
+    need_root update-arms
+    [ $# -eq 1 ] || exit 2
+    if updating; then die "updates are already being installed"; fi
+    if command -v dpkg-deb >/dev/null; then
+        pattern='arms-tui*.deb' arch="$(dpkg --print-architecture)"
+        current="$(dpkg-query -W -f '${Version}' arms-tui 2>/dev/null)" || current=
+    elif command -v rpm >/dev/null; then
+        pattern='arms-tui*.rpm' arch="$(uname -m)"
+        current="$(rpm -q --qf '%{VERSION}' arms-tui)" || current=
+    else
+        pattern='arms-tui*.pkg.tar.zst' arch="$(uname -m)"
+        current="$(pacman -Q arms-tui 2>/dev/null | sed 's/.* //; s/-[^-]*$//')"
+    fi
+    [ -n "$current" ] || die "ARMS wasn't installed from a package, so it can't be updated here"
+
+    work="$STATE/update"
+    rm -rf "$work"
+    mkdir -p -m 700 "$work"
+    usb_mount "$1"
+    best= newest="$current" found=
+    for file in "$USB"/$pattern; do
+        [ -f "$file" ] || continue
+        read -r name version package_arch <<EOF || continue
+$(describe_package "$file")
+EOF
+        [ "$name" = arms-tui ] && [ "$package_arch" = "$arch" ] || continue
+        found=1
+        if [ "$version" != "$newest" ] \
+                && [ "$(printf '%s\n' "$version" "$newest" | sort -V | tail -n 1)" = "$version" ]; then
+            best="$file" newest="$version"
+        fi
+    done
+    copied=
+    # Copied first, so that the drive can't change or go away during the update.
+    if [ -n "$best" ] && cp "$best" "$work/arms-tui.${pattern##*\*.}"; then copied=1; fi
+    usb_unmount
+    [ -n "$found" ] || die "there's no ARMS package for this computer on the drive ($pattern, for $arch)"
+    [ -n "$best" ] || die "the drive has no newer version than the installed one, $current"
+    [ -n "$copied" ] || die "the package could not be copied from the drive"
+    start_update "$work/arms-tui.${pattern##*\*.}"
+}
+
+list_packages() {
+    if command -v dpkg-query >/dev/null; then dpkg-query -W; else rpm -qa | sort; fi
+}
+
+# A package only runs on the Linux release it was built for. Installing the
+# wrong one would leave the screen without ARMS, so try it out first. (Fedora's
+# packages say which Python they need, so there rpm itself refuses.)
+try_package() {
+    tried="$STATE/update/try"
+    mkdir "$tried"
+    case "$1" in
+        *.deb) dpkg-deb -x "$1" "$tried" ;;
+        *.rpm) return 0 ;;
+        *) bsdtar -xf "$1" -C "$tried" ;;
+    esac && "$tried/usr/lib/arms-tui/venv/bin/python" -c 'import arms.app'
+}
+
+# The service itself. The last line of its output tells arms/system.py how it went.
+run_update() {
+    need_root run-update
+    export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+    trap 'echo "ARMS-UPDATE: failed"' EXIT
+    if [ $# -eq 1 ]; then
+        echo "Checking the package..."
+        try_package "$1" || die "this package doesn't work on this computer's version of Linux"
+        echo "Installing ARMS..."
+        case "$1" in
+            *.deb) apt-get -y --no-install-recommends -o DPkg::Lock::Timeout=300 install "$1" ;;
+            # Ours are unsigned. Not dnf, which wants to be online.
+            *.rpm) rpm -U --nosignature "$1" ;;
+            *) pacman -U --noconfirm "$1" ;;
+        esac
+        rm -rf "$STATE/update"
+        result=done
+    else
+        before="$(list_packages)"
+        if command -v apt-get >/dev/null; then
+            dpkg --configure -a    # in case an earlier update was cut off
+            apt-get -o DPkg::Lock::Timeout=300 --error-on=any update
+            # Keeps settings that were changed on this computer.
+            apt-get -y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef \
+                -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade
+        else
+            dnf -y --refresh upgrade
+        fi
+        result=done
+        [ "$before" != "$(list_packages)" ] || result=nothing
+    fi
+    trap - EXIT
+    echo "ARMS-UPDATE: $result"
+}
+
 command="${1:-}"
 [ $# -eq 0 ] || shift
 case "$command" in
     enable) enable "$@" ;;
     disable) disable ;;
-    data-folder) data_folder ;;
+    data-folder)
+        data_folder
+        # Packages run this after every upgrade, and a new version may need
+        # rules that the old one didn't have.
+        if [ -e "$DROPIN" ]; then write_rules; fi ;;
     status)
         if [ -e "$DROPIN" ]; then echo "This is a dedicated ARMS system."
         else echo "This is not a dedicated ARMS system."; exit 1; fi ;;
@@ -456,6 +618,10 @@ case "$command" in
     set-address) set_address "$@" ;;
     usb-mount) usb_mount "$@" ;;
     usb-unmount) usb_unmount ;;
+    set-ssh) set_ssh "$@" ;;
+    update-linux) start_update ;;
+    update-arms) update_arms "$@" ;;
+    run-update) run_update "$@" ;;
     -h|--help|help) usage ;;
     *) usage >&2; exit 2 ;;
 esac

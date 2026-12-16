@@ -64,10 +64,11 @@ class SystemScreen(_SystemActions, Screen):
         with VerticalScroll(classes="panel"):
             yield Static("Looking up this computer's details...", id="overview", classes="stats", markup=False)
             yield Label("", id="system_error", classes="error", markup=False)
-            with Horizontal(classes="actions"):
+            with Horizontal(classes="actions compact"):
                 yield Button("Network...", id="network")
                 yield Button("Date and Time...", id="clock")
                 yield Button("Back Up to USB...", id="usb_backup")
+                yield Button("Updates...", id="updates")
             with Horizontal(classes="actions"):
                 yield Button("Restart", id="restart", variant="warning")
                 yield Button("Shut Down", id="shut_down", variant="error")
@@ -75,7 +76,8 @@ class SystemScreen(_SystemActions, Screen):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#network").display = self._is_admin()
+        for button_id in ("network", "updates"):
+            self.query_one(f"#{button_id}").display = self._is_admin()
         self.query_one("#network" if self._is_admin() else "#clock", Button).focus()
 
     def on_screen_resume(self) -> None:
@@ -97,12 +99,12 @@ class SystemScreen(_SystemActions, Screen):
         self._set_error("")
         if button_id == "back":
             self.app.pop_screen()
-        elif button_id == "network":
+        elif button_id in ("network", "updates"):
             # Hidden for others, but check again rather than trusting that.
             if not self._is_admin():
                 self._set_error("Only administrators can do that.")
                 return
-            self.app.push_screen(NetworkScreen())
+            self.app.push_screen(NetworkScreen() if button_id == "network" else UpdateModal())
         elif button_id == "clock":
             self.app.push_screen(ClockModal())
         elif button_id == "usb_backup":
@@ -290,26 +292,128 @@ class UsbBackupModal(_SystemActions, ModalScreen[None]):
             self.dismiss()
 
 
+class UpdateModal(_SystemActions, ModalScreen[None]):
+    """Installs Linux updates from the internet, or a new ARMS from a USB
+    drive. Can't be closed while that runs, or after ARMS was replaced: this
+    one would then load parts of the new version as screens are opened."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._drives: dict[str, system.UsbDrive] = {}
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="form-box"):
+            yield Static(
+                "Linux updates come from the internet. To update ARMS, copy its new package to a "
+                "USB drive, plug it in and choose Look Again.",
+                id="update_text",
+                classes="stats",
+                markup=False,
+            )
+            yield Select([("Linux updates", "linux")], value="linux", allow_blank=False, id="source")
+            yield Label("", id="system_error", classes="error", markup=False)
+            with Horizontal(classes="actions"):
+                yield Button("Install", variant="primary", id="install")
+                yield Button("Restart Now", variant="primary", id="restart")
+                yield Button("Look Again", id="look_again")
+                yield Button("Close", id="close")
+
+    def on_mount(self) -> None:
+        self.query_one("#restart").display = False
+        self.run_worker(self._load())
+
+    async def _load(self) -> None:
+        worked, result = await self._perform("", lambda: (system.is_updating(), system.usb_drives()))
+        if not worked:
+            return
+        updating, drives = result
+        if updating:  # ARMS was closed and opened again meanwhile
+            await self._watch(is_arms=True)  # can't tell, so assume it
+            return
+        self._drives = {drive.name: drive for drive in drives}
+        select = self.query_one("#source", Select)
+        select.set_options(
+            [("Linux updates", "linux")] + [(Text(f"ARMS, from {d.label}"), d.name) for d in drives]
+        )
+        select.value = drives[0].name if len(drives) == 1 else "linux"
+        self.query_one("#install").focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        button_id = event.button.id
+        if button_id == "close":
+            self.dismiss()
+        elif button_id == "look_again":
+            self.run_worker(self._load())
+        elif button_id == "install":
+            self.run_worker(self._install(self.query_one("#source", Select).value))
+        elif button_id == "restart":
+            self.run_worker(self._perform("Restarting...", system.restart))
+
+    async def _install(self, source: str) -> None:
+        if source == "linux":
+            worked, _ = await self._perform("Starting...", system.start_linux_update)
+        else:
+            worked, _ = await self._perform(
+                "Copying the package. Don't unplug the drive yet...",
+                system.start_arms_update, self.app.db_path, self._drives[source],
+            )  # fmt: skip
+        if worked:
+            await self._watch(is_arms=source != "linux")
+
+    async def _watch(self, is_arms: bool) -> None:
+        text = self.query_one("#update_text", Static)
+        self._set_busy(True)
+        self.query_one("#source").display = False
+        self._set_error("")
+        while True:
+            try:
+                state, message = await asyncio.to_thread(system.update_progress)
+            except system.CommandError as exc:
+                state, message = "running", str(exc)
+            if state != "running":
+                break
+            text.update(f"Installing. This can take a while. Don't turn off the computer.\n\n{message[:100]}")
+            await asyncio.sleep(1)
+        self._set_busy(False)
+        if state == "done":
+            text.update("The updates are installed. Restart the computer to finish.")
+            self.query_one("#install").display = False
+            self.query_one("#look_again").display = False
+            self.query_one("#close").display = not is_arms
+            self.query_one("#restart").display = True
+            self.query_one("#restart").focus()
+            return
+        self.query_one("#source").display = True
+        self.query_one("#close").focus()
+        if state == "nothing":
+            text.update("Linux is up to date.")
+        else:
+            text.update("The update didn't work.")
+            self._set_error(message)
+
+
 class NetworkScreen(_SystemActions, Screen):
     BINDINGS = [("escape", "go_back", "Back")]
 
     def __init__(self) -> None:
         super().__init__()
         self._devices: dict[str, system.NetworkDevice] = {}
+        self._ssh: bool | None = None
 
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
-            yield Static("This computer's network connections.", classes="stats")
+            yield Static("This computer's network connections.", id="network_text", classes="stats")
             yield SortableDataTable(id="network_table", cursor_type="row")
             yield Label("", id="system_error", classes="error", markup=False)
-            # Two rows: five buttons in one run off an 80-column terminal.
+            # Two rows: six buttons in one run off an 80-column terminal.
             with Horizontal(classes="actions"):
                 yield Button("Wi-Fi...", id="wifi", variant="primary")
                 yield Button("Address...", id="address")
                 yield Button("Forget Wi-Fi", id="forget")
             with Horizontal(classes="actions"):
                 yield Button("Refresh", id="refresh")
+                yield Button("Turn On SSH", id="ssh")
                 yield Button("Back", id="back")
         yield Footer()
 
@@ -320,6 +424,17 @@ class NetworkScreen(_SystemActions, Screen):
         self.run_worker(self._load())
 
     async def _load(self) -> None:
+        try:
+            self._ssh = await asyncio.to_thread(system.ssh_state)
+        except system.CommandError:
+            self._ssh = None
+        state = {True: "on", False: "off", None: "not installed"}[self._ssh]
+        self.query_one("#network_text", Static).update(
+            f"This computer's network connections. Remote login (SSH) is {state}."
+        )
+        button = self.query_one("#ssh", Button)
+        button.display = self._ssh is not None
+        button.label = "Turn Off SSH" if self._ssh else "Turn On SSH"
         worked, devices = await self._perform("", system.network_devices)
         if worked:
             self._show(devices)
@@ -364,6 +479,9 @@ class NetworkScreen(_SystemActions, Screen):
         if button_id == "refresh":
             self.run_worker(self._load())
             return
+        if button_id == "ssh":
+            self._toggle_ssh()
+            return
         if button_id == "wifi":
             wifi = [device for device in self._devices.values() if device.is_wifi]
             if not wifi:
@@ -390,6 +508,25 @@ class NetworkScreen(_SystemActions, Screen):
                 ),
                 lambda ok: ok and self.run_worker(self._forget(device)),
             )
+
+    def _toggle_ssh(self) -> None:
+        if self._ssh:
+            question, label = "Turn off remote login (SSH)? Anyone using it now may be cut off.", "Turn Off"
+        else:
+            question = (
+                "Turn on remote login (SSH)? Anyone on the network who knows the password of one of "
+                "this computer's Linux accounts can then log in. ARMS accounts don't count."
+            )
+            label = "Turn On"
+        self.app.push_screen(
+            ConfirmModal(question, label),
+            lambda ok: ok and self.run_worker(self._set_ssh(not self._ssh)),
+        )
+
+    async def _set_ssh(self, on: bool) -> None:
+        worked, _ = await self._perform("Saving...", system.set_ssh, on)
+        if worked:
+            await self._load()
 
     async def _forget(self, device: system.NetworkDevice) -> None:
         worked, _ = await self._perform("Disconnecting...", system.forget_wifi, device.name)

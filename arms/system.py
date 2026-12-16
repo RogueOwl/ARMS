@@ -24,6 +24,7 @@ from pathlib import Path
 from arms import backup
 
 USB_DIR = Path("/run/arms-usb")  # also in packaging/arms-dedicated
+UPDATE_LOG = Path("/run/arms-update.log")  # this too
 
 
 class CommandError(Exception):
@@ -103,11 +104,18 @@ def _as_root(*args: str, timeout: float = 30, stdin: str = "") -> str:
     return _run(["sudo", "-n", "/usr/bin/arms-dedicated", *args], timeout, stdin)
 
 
+def _check_not_updating() -> None:
+    if is_updating():
+        raise CommandError("Updates are still being installed. Try again in a few minutes.")
+
+
 def shut_down() -> None:
+    _check_not_updating()
     _run(["sudo", "-n", "/usr/bin/systemctl", "poweroff"])
 
 
 def restart() -> None:
+    _check_not_updating()
     _run(["sudo", "-n", "/usr/bin/systemctl", "reboot"])
 
 
@@ -370,3 +378,68 @@ def back_up_to_usb(db_path: Path, drive: UsbDrive) -> str:
     # Waits until everything is really written, which can take a while.
     _as_root("usb-unmount", timeout=300)
     return path.name
+
+
+# --- Updates ---
+
+
+def is_updating() -> bool:
+    return _unit_state("arms-update.service") in ("active", "activating", "deactivating")
+
+
+def _unit_state(unit: str) -> str:
+    """"active", "inactive", ... or "" if there's no such unit."""
+    output = _run(["systemctl", "show", "-p", "LoadState", "-p", "ActiveState", unit])
+    state = dict(line.partition("=")[::2] for line in output.splitlines())
+    return state.get("ActiveState", "") if state.get("LoadState") != "not-found" else ""
+
+
+def start_linux_update() -> None:
+    """Returns once it has started; see update_progress()."""
+    _as_root("update-linux")
+
+
+def start_arms_update(db_path: Path, drive: UsbDrive) -> None:
+    """Install the ARMS package on a USB drive. Returns once it has started."""
+    # The new version may change the database when it first starts.
+    try:
+        backup.manual_backup(db_path, backup.backup_dir(db_path))
+    except backup.BackupError as exc:
+        raise CommandError(str(exc)) from None
+    _as_root("update-arms", drive.name, timeout=120)
+
+
+def update_progress() -> tuple[str, str]:
+    """(state, message). state is "running", "done", "nothing" (there were no
+    updates) or "failed"."""
+    running = is_updating()  # before reading, so that a finished log is complete
+    try:
+        text = UPDATE_LOG.read_text(errors="replace")
+    except OSError:
+        text = ""
+    lines = [line.strip() for line in re.split(r"[\r\n]+", text) if line.strip()]
+    result = ""
+    if lines and lines[-1].startswith("ARMS-UPDATE: "):
+        result = lines.pop().partition(": ")[2]
+    last = lines[-1] if lines else ""
+    if running:
+        return "running", last
+    if result in ("done", "nothing"):
+        return result, ""
+    errors = [re.sub(r"^(E|error): *", "", line) for line in lines if re.match(r"(E|error):", line)]
+    return "failed", (errors[-1] if errors else last) or "The update was interrupted."
+
+
+# --- Remote login ---
+
+
+def ssh_state() -> bool | None:
+    """Whether the SSH server is on, or None if it isn't installed."""
+    states = [_unit_state(f"{name}.{kind}") for name in ("ssh", "sshd") for kind in ("service", "socket")]
+    if not any(states):
+        return None
+    return "active" in states
+
+
+def set_ssh(on: bool) -> None:
+    _as_root("set-ssh", "on" if on else "off", timeout=60)

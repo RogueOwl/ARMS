@@ -2533,6 +2533,8 @@ def _fake_system(folder: Path, monkeypatch):
     computer. `sudo` logs its arguments and standard input to `folder`/log."""
     (folder / "timezone").write_text("Etc/UTC")
     (folder / "wlan").write_text("unavailable:")
+    (folder / "unit").write_text("inactive")
+    (folder / "ssh").write_text("inactive")
     scripts = {
         "sudo": f'cd "{folder}"\necho "run: $*" >> log\nshift 2\ncase "$1" in\n'
         "set-timezone) printf %s \"$2\" > timezone ;;\n"
@@ -2541,9 +2543,16 @@ def _fake_system(folder: Path, monkeypatch):
         "wifi-connect) cat > stdin; if grep -q wrongpass stdin; then\n"
         "echo 'Error: Timeout expired (45 seconds)' >&2; exit 1; fi\n"
         "echo 'connected:Arms\\: [Room]' > wlan ;;\n"
+        "set-ssh) if [ \"$2\" = on ]; then echo active; else echo inactive; fi > ssh ;;\n"
+        "update-linux|update-arms) echo active > unit ;;\n"
         "wifi-forget) echo disconnected: > wlan ;;\n"
         "set-address) if [ -e denied ]; then echo 'sudo: a password is required' >&2; exit 1; fi ;;\n"
         "esac\n",
+        # `unit` holds the state of the update, `ssh` that of the SSH server.
+        "systemctl": f'cd "{folder}"\ncase "$*" in\n'
+        '*arms-update*) echo LoadState=loaded; echo "ActiveState=$(cat unit)" ;;\n'
+        '*" ssh.service") echo LoadState=loaded; echo "ActiveState=$(cat ssh)" ;;\n'
+        "*) echo LoadState=not-found; echo ActiveState=inactive ;;\nesac\n",
         "nmcli": f'cd "{folder}"\ncase "$*" in\n'
         '*"DEVICE,TYPE,STATE,CONNECTION device") echo "eth0:ethernet:connected:Wired 1"\n'
         'echo "wlan0:wifi:$(cat wlan)"; echo "lo:loopback:unmanaged:" ;;\n'
@@ -2574,6 +2583,7 @@ def _fake_system(folder: Path, monkeypatch):
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("ARMS_DEDICATED", "1")
     monkeypatch.setattr(_system, "USB_DIR", folder / "usb")
+    monkeypatch.setattr(_system, "UPDATE_LOG", folder / "update.log")
     try:
         yield
     finally:
@@ -2743,6 +2753,72 @@ async def _run_system_menu(folder: Path):
         assert log()[-1] == "systemctl poweroff"
         await press("back")
 
+        # SSH, on the Network screen.
+        await press("system")
+        await press("network")
+        network = app.screen
+        check_buttons()
+        assert "(SSH) is off" in str(network.query_one("#network_text", Static).render())
+        await press("ssh")
+        assert "Linux accounts" in str(app.screen.query(Static).first().render())
+        await press("confirm")
+        assert log()[-1] == "arms-dedicated set-ssh on"
+        assert "(SSH) is on" in str(network.query_one("#network_text", Static).render())
+        assert str(network.query_one("#ssh", Button).label) == "Turn Off SSH"
+        await press("ssh")
+        await press("confirm")
+        assert log()[-1] == "arms-dedicated set-ssh off"
+        await press("back")
+
+        # Updates: shows progress, and can't be closed until it's done.
+        async def until(condition):
+            for _ in range(100):
+                await asyncio.sleep(0.05)
+                if condition():
+                    return
+            raise AssertionError("timed out")
+
+        def update_text():
+            return str(app.screen.query_one("#update_text", Static).render())
+
+        def finish(text):
+            (folder / "update.log").write_text(text)
+            (folder / "unit").write_text("inactive")
+
+        await press("updates")
+        check_buttons()
+        source = app.screen.query_one("#source", Select)
+        assert source.value == "sdc1", "a drive that's plugged in is probably there for this"
+        source.value = "linux"
+        (folder / "update.log").write_text("Get:1 [arm64]\n")
+        await _press(app, pilot, "install")
+        await until(lambda: "Get:1 [arm64]" in update_text())
+        assert log()[-1] == "arms-dedicated update-linux"
+        assert app.screen.query_one("#close", Button).disabled
+        with pytest.raises(_system.CommandError, match="still being installed"):
+            _system.restart()
+        finish("Get:1\nE: No network\nmore\nARMS-UPDATE: failed\n")
+        await until(lambda: error() == "No network")
+        await settle()
+        await _press(app, pilot, "install")
+        finish("ARMS-UPDATE: nothing\n")
+        await until(lambda: "up to date" in update_text())
+        await settle()
+
+        # A new ARMS: backed up first, and then there's no way but to restart.
+        source.value = "sdc1"
+        await _press(app, pilot, "install")
+        await until(lambda: "Installing." in update_text())
+        assert log()[-1] == "arms-dedicated update-arms sdc1"
+        assert len([b for b in (folder / "backups").glob("*.db") if not _backup.is_automatic(b)]) == 1
+        finish("ARMS-UPDATE: done\n")
+        await until(lambda: "Restart the computer" in update_text())
+        await settle()
+        assert [b.id for b in app.screen.query(Button) if b.display] == ["restart"]
+        await press("restart")
+        assert log()[-1] == "systemctl reboot"
+        app.pop_screen()
+
         # Network settings are for administrators only.
         salt, password_hash = _auth.hash_password("secretpass")
         _db.create_user(app.conn, "bob", password_hash, salt)
@@ -2750,6 +2826,7 @@ async def _run_system_menu(folder: Path):
         await pilot.pause()
         await press("system")
         assert not app.screen.query_one("#network").display
+        assert not app.screen.query_one("#updates").display
 
 
 def test_switches_show_their_state_as_text():

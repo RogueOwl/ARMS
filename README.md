@@ -82,16 +82,24 @@ address, clock, disk space and versions, and has:
   addresses, which a network's administrators may ask for. This needs
   NetworkManager, which Raspberry Pi OS and Fedora use by default; on Debian and
   Arch you may have to install it. Networks that need a user name or certificate
-  (802.1X) have to be set up from a Linux login.
+  (802.1X) have to be set up from a Linux login. **Turn On SSH** lets people
+  log in from another computer, with the name and password of a Linux account
+  (not an ARMS account).
 - **Date and Time**, including the timezone. With a network connection, the
   computer normally corrects its clock by itself.
 - **Back Up to USB**: copies the database to a FAT32 or exFAT drive, and says
   when it's safe to unplug. It's on the Backups screen too.
-- **Restart** and **Shut Down**.
+- **Updates** (administrators only) installs one of:
+  - *Linux updates*, from the internet. Not on Arch, where a new Python version
+    can stop ARMS until its package is rebuilt; update that from a Linux login.
+  - *A new ARMS version*, from a USB drive. Copy the new package (`.deb`, `.rpm`
+    or `.pkg.tar.zst`) to the top folder of a FAT32 or exFAT drive first. ARMS
+    backs up its database, checks that the package is newer and runs on this
+    computer, and restarts the computer afterwards.
 
-If ARMS says it isn't allowed to change something, for instance because the
-computer was set up with an older version, run `sudo arms-dedicated enable`
-again.
+  Only use packages from a source you trust: they get full control of the
+  computer, and ARMS can't tell who made them.
+- **Restart** and **Shut Down**.
 
 ### Raspberry Pi image
 
@@ -121,12 +129,13 @@ OS Lite with ARMS and CUPS added, for any Pi with a 64-bit processor (Pi 3, 4,
   go back to ARMS. Without it, nobody can log in to Linux, unless you put a
   [`userconf.txt`](https://www.raspberrypi.com/documentation/computers/configuration.html)
   on the card's boot partition. Anyone with the image can try to crack the
-  password, so don't share an image built with one. SSH is off.
+  password, so don't share an image built with one. SSH is off, until you
+  turn it on under **System > Network**.
 - **Other settings:** `ARMS_PI_TIMEZONE` (default: the building computer's) and
   `ARMS_PI_KEYBOARD` (default: `us`).
 - **Data and updates:** the database is in `/opt/arms`.
-  Writing a new image to the card erases it. To update ARMS, install the new
-  `.deb` from the maintenance login instead.
+  Writing a new image to the card erases it. To update ARMS, use **System >
+  Updates** with the new arm64 `.deb` on a USB drive instead.
 
 To try the image without a Pi, run `./scripts/test-pi-image.sh`. It boots a
 copy in QEMU and prints how to log in; it needs `qemu-system-aarch64` and
