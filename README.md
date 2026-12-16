@@ -81,6 +81,10 @@ OS Lite with ARMS and CUPS added, for any Pi with a 64-bit processor (Pi 3, 4,
   Writing a new image to the card erases it. To update ARMS, install the new
   `.deb` from the maintenance login instead.
 
+To try the image without a Pi, run `./scripts/test-pi-image.sh`. It boots a
+copy in QEMU and prints how to log in; it needs `qemu-system-aarch64` and
+`mtools`.
+
 ### From an Arch package
 
 ```bash

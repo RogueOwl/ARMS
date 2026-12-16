@@ -182,7 +182,7 @@ When changing packaging, validate inside a container rather than trusting `dpkg-
 - ARMS runs as the `arms` user (no password, no shell, in `lpadmin`) through a drop-in on `getty@tty1`, not its own service, because Pi OS's user setup enables `getty@tty1` and would fight a separate service for the screen. The script it runs, `packaging/pi/session`, must never offer a shell.
 - The only things `arms` may do as root are in `packaging/pi/sudoers`. `set-clock` validates its argument itself, because sudoers wildcards would let extra `date` options through.
 - Never put a default password in the image. The stock first-boot steps (disk resize, new disk ID, SSH host keys, `userconf.txt`) are left alone; only the interactive user questions are skipped.
-- To test, boot it with `qemu-system-aarch64 -M raspi3b`, using the kernel, initramfs and dtb from the boot partition. Grow the file to a power of two first. Add `initcall_blacklist=bcm2835_wdt_driver_init dwc_otg.fiq_enable=0 dwc_otg.fiq_fsm_enable=0 8250.nr_uarts=1 console=ttyS0,115200` or it hangs. The first boot changes the disk ID, so copy `cmdline.txt` out again before the second. QEMU's USB keyboard doesn't deliver keys; type through `/dev/uinput` from a serial login.
+- To test, boot it with `scripts/test-pi-image.sh` (QEMU's Pi 3), which explains the kernel options it needs. QEMU's emulated Pi drops USB keyboard input with either USB driver, so it's driven through the serial console. Real hardware is still the only check on the keyboard, HDMI, Wi-Fi and power-off.
 
 ## Arch packaging
 
