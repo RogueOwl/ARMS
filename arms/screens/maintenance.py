@@ -49,11 +49,20 @@ class OpenServiceModal(ModalScreen[bool]):
         if not description:
             self.query_one("#error", Label).update("Description is required.")
             return
+        outdated = 0
         for weapon_row in self.weapon_rows:
-            db.open_service_record(
-                self.app.conn, weapon_row["id"], self.app.current_user["id"],
-                opened_at, description, performed_by,
-            )
+            try:
+                db.open_service_record(
+                    self.app.conn, weapon_row["id"], self.app.current_user["id"],
+                    opened_at, description, performed_by,
+                )
+            except db.OutdatedError:
+                outdated += 1
+        if outdated:
+            self.app.notify(
+                f"No longer in the arms room, so not sent to maintenance: {outdated}.",
+                severity="warning", timeout=15, markup=False,
+            )  # fmt: skip
         self.dismiss(True)
 
 
@@ -89,10 +98,19 @@ class CloseServiceModal(ModalScreen[bool]):
             return
         closed_at = self.query_one("#closed_at", Input).value.strip() or db.now_str()
         resolution = self.query_one("#resolution", Input).value.strip()
+        outdated = 0
         for record_row in self.record_rows:
-            db.close_service_record(
-                self.app.conn, record_row["id"], self.app.current_user["id"], closed_at, resolution
-            )
+            try:
+                db.close_service_record(
+                    self.app.conn, record_row["id"], self.app.current_user["id"], closed_at, resolution
+                )
+            except db.OutdatedError:
+                outdated += 1
+        if outdated:
+            self.app.notify(
+                f"Already returned to service by someone else, so left as is: {outdated}.",
+                severity="warning", timeout=15, markup=False,
+            )  # fmt: skip
         self.dismiss(True)
 
 

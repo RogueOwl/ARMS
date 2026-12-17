@@ -247,6 +247,12 @@ class SignOutScreen(Screen):
                 error.update("Expected return is before the sign-out date.")
                 return
 
+        # Signed out or sent to maintenance meanwhile, by ARMS on another account.
+        current = db.get_weapon(self.app.conn, weapon["id"])
+        if current is None or current["status"] != "in_arms_room":
+            self._report_outdated(weapon)
+            return
+
         # Validate all of the above before creating anything - otherwise a
         # sign-out that fails this check would still leave behind a newly
         # created personnel record with no sign-out to show for it.
@@ -268,10 +274,14 @@ class SignOutScreen(Screen):
         condition_out = self.query_one("#condition_out", Input).value.strip()
         notes = self.query_one("#notes", Input).value.strip()
 
-        signout_id = db.open_signout(
-            self.app.conn, weapon["id"], personnel_id, self.app.current_user["id"], signed_out_at,
-            expected_return, condition_out, notes,
-        )
+        try:
+            signout_id = db.open_signout(
+                self.app.conn, weapon["id"], personnel_id, self.app.current_user["id"], signed_out_at,
+                expected_return, condition_out, notes,
+            )
+        except db.OutdatedError:  # in the instant since the check above
+            self._report_outdated(weapon)
+            return
         # Stay on this screen so several weapons can be signed out in a row.
         # Date, expected return and condition are left as typed (usually the
         # same across a batch); the per-person/per-weapon fields are cleared.
@@ -291,6 +301,15 @@ class SignOutScreen(Screen):
         self._reload_personnel()
         self._reload_weapons()
         self.query_one("#weapons_table", DataTable).focus()
+
+    def _report_outdated(self, weapon) -> None:
+        self.app.notify(
+            f"{weapon['stock_number']} ({weapon['serial_number']}) was not signed out: it's no longer in "
+            "the arms room. The list is up to date now.",
+            severity="warning", timeout=15, markup=False,
+        )  # fmt: skip
+        self._reload_personnel()
+        self._reload_weapons()
 
     def action_go_back(self) -> None:
         self.app.pop_screen()

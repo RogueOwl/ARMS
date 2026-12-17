@@ -3194,3 +3194,56 @@ def test_empty_error_labels_are_invisible():
 
     with _redirected_banner_path():
         asyncio.run(run())
+
+
+def test_two_sessions_cannot_change_the_same_weapon():
+    """ARMS open on two accounts at once, with one showing an outdated list."""
+
+    async def run():
+        with tempfile.TemporaryDirectory() as tmp:
+            app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+            async with app.run_test(size=(100, 60)) as pilot:
+                user = _db.get_user_by_username(app.conn, _add_user(app.conn))
+                weapon = _db.create_weapon(app.conn, "R1", "W1", "M4A1")
+                smith = _db.create_personnel(app.conn, "Smith")
+                app.login(user)
+                await pilot.pause()
+                other = _db.connect(Path(tmp) / "arms_test.db")
+
+                def signouts():
+                    return app.conn.execute("SELECT * FROM signouts").fetchall()
+
+                # The other session signs it out while this one still lists it.
+                await _press(app, pilot, "signout")
+                first = _db.open_signout(other, weapon, smith, user["id"], "2026-01-01", None, "", "")
+                app.screen.query_one("#new_personnel", Input).value = "SGT Jones"
+                app.screen._do_signout()
+                await pilot.pause()
+                assert len(signouts()) == 1
+                assert len(_db.list_personnel(app.conn)) == 1, "no person without a sign-out"
+                assert app.screen.query_one("#weapons_table", DataTable).row_count == 0
+                with pytest.raises(_db.OutdatedError):
+                    _db.open_signout(app.conn, weapon, smith, user["id"], "2026-01-01", None, "", "")
+                with pytest.raises(_db.OutdatedError):
+                    _db.open_service_record(app.conn, weapon, user["id"], "2026-01-01", "Broken", "")
+                assert not app.conn.in_transaction
+
+                # And signs it in: that must not be overwritten.
+                await pilot.press("escape")
+                await pilot.pause()
+                await _press(app, pilot, "signin")
+                _db.close_signout(other, first, user["id"], "2026-01-02", "Good", "theirs")
+                app.screen._do_signin()
+                await pilot.pause()
+                [row] = signouts()
+                assert (row["signed_in_at"], row["notes_in"]) == ("2026-01-02", "theirs")
+
+                record = _db.open_service_record(other, weapon, user["id"], "2026-01-03", "Broken", "")
+                _db.close_service_record(other, record, user["id"], "2026-01-04", "Fixed")
+                with pytest.raises(_db.OutdatedError):
+                    _db.close_service_record(app.conn, record, user["id"], "2026-01-05", "Other")
+                assert _db.get_weapon(app.conn, weapon)["status"] == "in_arms_room"
+                other.close()
+
+    with _redirected_banner_path():
+        asyncio.run(run())

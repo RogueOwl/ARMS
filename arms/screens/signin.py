@@ -119,14 +119,19 @@ class SignInScreen(Screen):
         # Batch = one close_signout() per selected row with the shared form
         # values, same UI-layer loop convention as the Maintenance modals.
         optics = []
+        count = 0
         for signout_id in signout_ids:
+            try:
+                item_id = db.close_signout(
+                    self.app.conn, signout_id, self.app.current_user["id"], signed_in_at,
+                    condition_in, notes,
+                )
+            except db.OutdatedError:
+                continue  # signed in meanwhile, by ARMS on another account
+            count += 1
             recorded = db.get_signout(self.app.conn, signout_id)["optics"]
             if recorded is not None:
                 optics.append(db.describe_signout_optics(recorded))
-            item_id = db.close_signout(
-                self.app.conn, signout_id, self.app.current_user["id"], signed_in_at,
-                condition_in, notes,
-            )
             if send_to_maintenance:
                 # A real service record, not just a status flip - otherwise the
                 # weapon goes "in_maintenance" with nothing in service_records to
@@ -136,11 +141,16 @@ class SignInScreen(Screen):
                     signed_in_at, maintenance_description, "",
                 )
 
-        count = len(signout_ids)
+        if count < len(signout_ids):
+            self.app.notify(
+                f"Already signed in by someone else, so left as is: {len(signout_ids) - count}.",
+                severity="warning", timeout=15, markup=False,
+            )  # fmt: skip
         message = f"Signed in {count} weapon{'s' if count != 1 else ''}."
         if any(optics):
             message += f" Check for: {', '.join(filter(None, optics))}."
-        self.app.notify(message, timeout=10 if any(optics) else None, markup=False)
+        if count:
+            self.app.notify(message, timeout=10 if any(optics) else None, markup=False)
         error.update("")
         self._reload()
         self.query_one("#signed_in_at", Input).value = db.now_str()

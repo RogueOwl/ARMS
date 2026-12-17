@@ -228,7 +228,11 @@ class WeaponsScreen(Screen):
 
     def _on_delete_confirmed(self, confirmed: bool, weapon_id: int) -> None:
         if confirmed:
-            db.delete_weapon(self.app.conn, weapon_id)
+            # Again, as ARMS on another account may have signed it out meanwhile.
+            if db.weapon_has_history(self.app.conn, weapon_id):
+                self.query_one("#error", Label).update("Not deleted - it has history by now.")
+            else:
+                db.delete_weapon(self.app.conn, weapon_id)
             self._reload()
 
     def _on_modal_result(self, result: bool) -> None:

@@ -375,6 +375,22 @@ def get_weapon_by_serial(conn, serial_number: str):
     return conn.execute("SELECT * FROM weapons WHERE serial_number = ?", (serial_number,)).fetchone()
 
 
+class OutdatedError(Exception):
+    """The record was changed meanwhile, such as by ARMS on another account, so
+    nothing was done: what the screen shows is no longer true."""
+
+
+def _take_from_arms_room(conn, weapon_id: int, status: str) -> None:
+    """Check and change in one statement, so two sessions can't both succeed.
+    The caller adds the history row and commits."""
+    cur = conn.execute(
+        "UPDATE weapons SET status = ? WHERE id = ? AND status = 'in_arms_room'", (status, weapon_id)
+    )
+    if cur.rowcount == 0:
+        conn.rollback()
+        raise OutdatedError
+
+
 def set_weapon_status(conn, weapon_id: int, status: str) -> None:
     conn.execute("UPDATE weapons SET status = ? WHERE id = ?", (status, weapon_id))
     conn.commit()
@@ -520,7 +536,9 @@ def open_signout(
 ) -> int:
     """Also records the optics assigned to the weapon right now, as a copy of
     their type and serial, so that reassigning, editing or deleting an optic
-    later doesn't change what the sign-out says went out."""
+    later doesn't change what the sign-out says went out. Raises OutdatedError
+    if the weapon isn't in the arms room."""
+    _take_from_arms_room(conn, item_id, "signed_out")
     optics = json.dumps(
         [[o["optic_type"], o["serial_number"]] for o in get_optics_for_item(conn, item_id)]
     )
@@ -530,7 +548,6 @@ def open_signout(
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
         (item_id, personnel_id, signed_out_by, signed_out_at, expected_return_at, condition_out, notes, optics),
     )
-    set_weapon_status(conn, item_id, "signed_out")
     conn.commit()
     return cur.lastrowid
 
@@ -576,14 +593,18 @@ def close_signout(
 ) -> int:
     """Always returns the weapon to in_arms_room and returns its item_id -
     sending it onward to maintenance is a separate, explicit step (see
-    open_service_record), not something this function decides on its own."""
+    open_service_record), not something this function decides on its own.
+    Raises OutdatedError if it was already signed in."""
     row = conn.execute("SELECT item_id FROM signouts WHERE id = ?", (signout_id,)).fetchone()
-    conn.execute(
+    cur = conn.execute(
         """UPDATE signouts
            SET signed_in_at = ?, signed_in_by = ?, condition_in = ?, notes_in = ?
-           WHERE id = ?""",
+           WHERE id = ? AND signed_in_at IS NULL""",
         (signed_in_at, signed_in_by, condition_in, notes_in, signout_id),
     )
+    if cur.rowcount == 0:
+        conn.rollback()
+        raise OutdatedError
     set_weapon_status(conn, row["item_id"], "in_arms_room")
     conn.commit()
     return row["item_id"]
@@ -644,12 +665,13 @@ def count_signouts_without_optic_record(conn) -> int:
 def open_service_record(
     conn, item_id: int, logged_by: int, opened_at: str, description: str, performed_by: str
 ) -> int:
+    """Raises OutdatedError if the weapon isn't in the arms room."""
+    _take_from_arms_room(conn, item_id, "in_maintenance")
     cur = conn.execute(
         """INSERT INTO service_records (item_id, logged_by, opened_at, description, performed_by)
            VALUES (?, ?, ?, ?, ?)""",
         (item_id, logged_by, opened_at, description, performed_by),
     )
-    set_weapon_status(conn, item_id, "in_maintenance")
     conn.commit()
     return cur.lastrowid
 
@@ -665,13 +687,17 @@ def list_open_service_records(conn):
 
 
 def close_service_record(conn, record_id: int, closed_by: int, closed_at: str, resolution: str) -> None:
+    """Raises OutdatedError if it was already closed."""
     row = conn.execute("SELECT item_id FROM service_records WHERE id = ?", (record_id,)).fetchone()
-    conn.execute(
+    cur = conn.execute(
         """UPDATE service_records
            SET status = 'closed', closed_at = ?, closed_by = ?, resolution = ?
-           WHERE id = ?""",
+           WHERE id = ? AND status = 'open'""",
         (closed_at, closed_by, resolution, record_id),
     )
+    if cur.rowcount == 0:
+        conn.rollback()
+        raise OutdatedError
     set_weapon_status(conn, row["item_id"], "in_arms_room")
     conn.commit()
 
