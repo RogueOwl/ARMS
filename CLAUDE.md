@@ -212,7 +212,7 @@ When changing packaging, validate inside a container rather than trusting `dpkg-
 
 ## Release candidates
 
-`pyproject.toml` says `1.0.0rc3` (tag `v1.0.0-RC3`, marked as a pre-release on GitHub). The .deb and RPM carry it as `1.0.0~rc1`, because `1.0.0rc1` would sort *after* `1.0.0` there and block the upgrade to the final version; the file names leave the `~` out. Arch's `vercmp` gets `1.0.0rc1` right as it is. Candidates don't go to the AUR.
+`pyproject.toml` says `1.0.0rc4` (tag `v1.0.0-RC4`, marked as a pre-release on GitHub). The .deb and RPM carry it as `1.0.0~rc1`, because `1.0.0rc1` would sort *after* `1.0.0` there and block the upgrade to the final version; the file names leave the `~` out. Arch's `vercmp` gets `1.0.0rc1` right as it is. Candidates don't go to the AUR.
 
 ## Arch packaging
 
