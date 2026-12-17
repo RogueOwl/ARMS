@@ -19,13 +19,16 @@ UPDATE_LOG=/run/arms-update.log # also in arms/system.py
 
 usage() {
     cat <<'EOF'
-Usage: sudo arms-dedicated enable [--yes] [--import FILE]
+Usage: sudo arms-dedicated enable [--i3] [--yes] [--import FILE]
        sudo arms-dedicated disable
        arms-dedicated status
 
 enable   Make this computer boot straight into ARMS instead of a login prompt
          or desktop. --import copies an existing ARMS database in, and --yes
          skips the questions (a warning about a desktop is still shown).
+         --i3 installs the i3 window manager and shows ARMS in that, with
+         better fonts and colors than a text screen has. --no-i3 goes back to
+         the text screen. Without either, running this again keeps what's set.
 disable  Go back to the normal login. ARMS's data is kept.
 
 Also: sudo arms-dedicated data-folder
@@ -42,6 +45,7 @@ systemd_running() { [ -d /run/systemd/system ]; }
 has_desktop() {
     for file in /usr/share/xsessions/*.desktop /usr/share/wayland-sessions/*.desktop \
             /etc/systemd/system/display-manager.service; do
+        case "$file" in */i3*.desktop) continue ;; esac    # comes with --i3
         [ ! -e "$file" ] || return 0
     done
     return 1
@@ -105,12 +109,43 @@ EOF
     echo "The original is left as it was, and won't get any new records."
 }
 
+# Only the parts that are needed: no login screen, and no i3 extras.
+install_i3() {
+    echo "Installing i3..."
+    if command -v apt-get >/dev/null; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get -qq update || true    # it may still have what's needed
+        apt-get -y -qq --no-install-recommends install i3-wm xserver-xorg-core \
+            xserver-xorg-input-libinput xinit xauth xterm fonts-dejavu-core
+    elif command -v dnf >/dev/null; then
+        dnf -y -q --setopt=install_weak_deps=False install i3 xorg-x11-server-Xorg \
+            xorg-x11-drv-libinput xorg-x11-xinit xorg-x11-xauth xterm dejavu-sans-mono-fonts
+    elif command -v pacman >/dev/null; then
+        pacman -S --needed --noconfirm i3-wm xorg-server xf86-input-libinput \
+            xorg-xinit xorg-xauth xterm ttf-dejavu
+    else
+        false
+    fi || die "i3 could not be installed, so nothing was changed. It needs an internet connection; on Arch, try again after 'sudo pacman -Syu'"
+}
+
+# Debian uses one keyboard setting for everything. Elsewhere the text screen's
+# may not have been set for X, which would then assume a US keyboard.
+set_x11_keyboard() {
+    [ ! -e /etc/default/keyboard ] && systemd_running || return 0
+    # Not what localectl says about X, as that may be more than X knows.
+    if grep -rqsi xkblayout /etc/X11/xorg.conf /etc/X11/xorg.conf.d; then return 0; fi
+    keymap="$(LC_ALL=C localectl status 2>/dev/null | sed -n 's/.*VC Keymap: *\([A-Za-z0-9_.-]*\)$/\1/p')"
+    [ -z "$keymap" ] || localectl set-keymap "$keymap" || true    # sets both
+}
+
 enable() {
     need_root enable
-    yes= import=
+    yes= import= i3=
     while [ $# -gt 0 ]; do
         case "$1" in
             --yes|-y) yes=1 ;;
+            --i3) i3=yes ;;
+            --no-i3) i3=no ;;
             --import) [ $# -ge 2 ] || die "--import needs a file"; import="$2"; shift ;;
             *) usage >&2; exit 2 ;;
         esac
@@ -172,6 +207,11 @@ EOF
         fi
     fi
 
+    if [ "$i3" = yes ]; then
+        install_i3
+        set_x11_keyboard
+    fi
+
     data_folder
     if ! id "$ACCOUNT" >/dev/null 2>&1; then
         # No password and no shell: it can only run what the screen runs.
@@ -192,6 +232,10 @@ EOF
     done
 
     mkdir -p "$(dirname "$DROPIN")" "$STATE"
+    case "$i3" in
+        yes) touch "$STATE/i3" ;;
+        no) rm -f "$STATE/i3" ;;
+    esac
     write_rules
 
     # Kernel messages would otherwise be drawn over ARMS.
@@ -264,10 +308,76 @@ disable() {
     echo "ARMS's records were kept in $DATA."
 }
 
+# i3 has no key bindings here, so there's nothing to open or close. Checked
+# before use, because i3 offers to open an editor when its settings are wrong.
+write_i3_config() {
+    cat > "$1" <<'EOF'
+# i3 config file (v4)
+font pango:DejaVu Sans Mono 10
+default_border none
+default_floating_border none
+focus_follows_mouse no
+exec --no-startup-id exec /usr/bin/arms-dedicated i3-terminal
+bar {
+    position bottom
+    workspace_buttons no
+    binding_mode_indicator no
+    tray_output none
+    status_command exec /usr/bin/arms-dedicated i3-clock
+    colors {
+        background #1e1e1e
+        statusline #e0e0e0
+    }
+}
+EOF
+    i3 -C -c "$1" >/dev/null 2>&1
+}
+
+# Returns when X has ended: 0 if ARMS had been on the screen, otherwise 1.
+start_i3() {
+    I3_DIR="$(mktemp -d -p "${XDG_RUNTIME_DIR:-/tmp}")" || return 1
+    export I3_DIR XAUTHORITY="$I3_DIR/auth"
+    touch "$XAUTHORITY"
+    # Without a key, any account on this computer could read what's typed.
+    write_i3_config "$I3_DIR/config" && xauth -q add :0 . "$(mcookie)" \
+        && systemd-cat -t arms-dedicated xinit /usr/bin/i3 -c "$I3_DIR/config" -- \
+            "$(command -v Xorg)" :0 "vt${XDG_VTNR:-1}" -keeptty -auth "$XAUTHORITY" \
+            -nolisten tcp -dpi 96 -s 0 -dpms
+    started=1
+    [ ! -e "$I3_DIR/started" ] || started=0
+    rm -rf "$I3_DIR"
+    unset I3_DIR XAUTHORITY
+    return $started
+}
+
+# The only window. Its menus are off, as they could do more than ARMS should.
+i3_terminal() {
+    set +e    # whatever goes wrong, i3 has to be ended below
+    # About 45 lines of text, whatever the size of the screen.
+    size="$(i3-msg -t get_workspaces | sed -n 's/^[^{]*{.*"rect":{[^}]*"height":\([0-9]*\)}.*/\1/p')"
+    size=$(( ${size:-800} / 70 ))
+    [ "$size" -ge 9 ] || size=9
+    # LC_CTYPE: in any other locale than a UTF-8 one, xterm garbles boxes.
+    LC_CTYPE=C.UTF-8 xterm -tn xterm-256color -fa "DejaVu Sans Mono" -fs "$size" \
+        -bg '#121212' -fg '#e0e0e0' -b 0 +sb -sl 0 \
+        -xrm 'XTerm*omitTranslation: popup-menu,fullscreen' \
+        -xrm 'XTerm*metaSendsEscape: true' -xrm 'XTerm*pointerMode: 2' \
+        -e /usr/bin/arms-dedicated session
+    i3-msg exit >/dev/null    # session() then starts over
+}
+
 # What runs on the screen: ARMS, and a short menu whenever it exits. There is
 # deliberately no way from here to a shell.
 session() {
     set +e
+    if [ -n "${I3_DIR:-}" ]; then
+        touch "$I3_DIR/started"
+        export COLORTERM=truecolor    # xterm has it, but doesn't say so
+    elif [ -e "$STATE/i3" ]; then
+        # If it ran and then crashed, systemd starts this again. If it can't
+        # run at all, such as without a graphics driver, do without.
+        if start_i3; then exit 1; fi
+    fi
     # Ctrl+C in the menu must not end the session; ARMS handles its own keys.
     trap : INT
     export ARMS_DEDICATED=1    # shows the System menu; see arms/system.py
@@ -635,9 +745,13 @@ case "$command" in
         # rules that the old one didn't have.
         if [ -e "$DROPIN" ]; then write_rules; fi ;;
     status)
-        if [ -e "$DROPIN" ]; then echo "This is a dedicated ARMS system."
+        if [ -e "$DROPIN" ]; then
+            if [ -e "$STATE/i3" ]; then echo "This is a dedicated ARMS system, using i3."
+            else echo "This is a dedicated ARMS system."; fi
         else echo "This is not a dedicated ARMS system."; exit 1; fi ;;
     session) session ;;
+    i3-terminal) i3_terminal ;;
+    i3-clock) while date '+%A, %d %B %Y   %H:%M '; do sleep 5; done ;;
     set-clock) set_clock "$@" ;;
     set-timezone) set_timezone "$@" ;;
     wifi-scan) wifi_scan ;;

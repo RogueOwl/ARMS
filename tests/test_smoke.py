@@ -2498,13 +2498,15 @@ def test_moves_old_data_to_shared_folder(monkeypatch, tmp_path):
     assert old.exists() and (shared / "arms.db").read_bytes() == before
 
 
-def test_shared_folder_access_and_permissions(tmp_path):
+def test_shared_folder_access_and_permissions(tmp_path, monkeypatch):
+    # The developer's account may well be in the real one.
+    monkeypatch.setattr(_storage, "GROUP", "arms-no-such-group")
     with pytest.raises(_storage.StorageError, match="data-folder"):
         _storage.prepare(tmp_path / "missing")
     closed = tmp_path / "closed"
     closed.mkdir(mode=0o500)
     if os.getuid() != 0:  # root may write anywhere
-        with pytest.raises(_storage.StorageError, match="usermod -aG arms"):
+        with pytest.raises(_storage.StorageError, match="usermod -aG arms-no-such-group"):
             _storage.prepare(closed)
 
     # Only files in a shared folder are opened up to the group.
@@ -2860,13 +2862,13 @@ def test_switches_show_their_state_as_text():
         asyncio.run(run())
 
 
-# In a process of its own, because use_basic_characters() can't be undone.
+# In a process of its own, because adapt_to_terminal() can't be undone.
 _CONSOLE_SCRIPT = """
 import asyncio, sys
 from arms import console, db
 from arms.app import ArmsApp
 
-console.use_basic_characters()
+console.adapt_to_terminal()
 
 async def run():
     app = ArmsApp(db_path=sys.argv[1])
@@ -2878,8 +2880,7 @@ async def run():
         async def check(name):
             await pilot.pause()
             for strip in app.screen._compositor.render_strips():
-                # Partial blocks and the header's icon, which Debian's fonts lack.
-                bad = {c for c in strip.text if "\\u2580" <= c <= "\\u259f" and c not in "\\u2588\\u2591" or c == "\\u2b58"}
+                bad = set(strip.text) & set(sys.argv[2])
                 assert not bad, (name, bad, strip.text)
 
         await check("login")
@@ -2900,11 +2901,21 @@ asyncio.run(run())
 """
 
 
-def test_console_characters(tmp_path):
-    """Console fonts lack the partial blocks that Textual draws boxes with."""
+@pytest.mark.parametrize(
+    "terminal, bad",
+    [
+        # What console fonts lack: partial blocks, round corners, the header's icon.
+        ({"TERM": "linux"}, "▀▁▂▃▄▅▆▇▉▊▋▌▍▎▏▐▔▕▖▗▘▙▚▛▜▝▞▟╭╮╰╯⭘"),
+        # On a dedicated system with i3.
+        ({"TERM": "xterm-256color", "XTERM_VERSION": "XTerm(398)"}, "▊⭘"),
+    ],
+)
+def test_console_characters(tmp_path, terminal, bad):
+    """Textual draws boxes with characters that some terminals can't show well."""
     with _redirected_banner_path():
         result = subprocess.run(
-            [sys.executable, "-c", _CONSOLE_SCRIPT, str(tmp_path / "arms_test.db")],
+            [sys.executable, "-c", _CONSOLE_SCRIPT, str(tmp_path / "arms_test.db"), bad],
             capture_output=True, text=True, cwd=Path(__file__).parent.parent,
+            env={**{k: v for k, v in os.environ.items() if k != "XTERM_VERSION"}, **terminal},
         )
     assert result.returncode == 0, result.stdout + result.stderr

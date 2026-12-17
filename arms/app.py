@@ -74,8 +74,7 @@ def main() -> None:
             sys.exit(f"error: {exc}")
     if branding.get_banner_path() == branding.DEFAULT_BANNER_PATH:
         storage.move_banner(branding.DEFAULT_BANNER_PATH)
-    if console.is_linux_console():
-        console.use_basic_characters()
+    console.adapt_to_terminal()
     ArmsApp(db_path=args.db_path, notice=notice).run()
 
 

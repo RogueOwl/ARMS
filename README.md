@@ -61,6 +61,12 @@ The screen then opens ARMS at startup instead of a login prompt or desktop.
 Quitting ARMS (Ctrl+Q) opens a menu to shut down, restart, or set the clock,
 but not a command line. It needs systemd and `sudo`.
 
+- **Better looks:** `sudo arms-dedicated enable --i3` also installs the
+  [i3](https://i3wm.org) window manager (from the internet) and shows ARMS in
+  it, with smoother text, full color, and the date and time along the bottom.
+  It's locked down to ARMS, like the text screen. If the computer's graphics
+  don't work with it, ARMS appears on the text screen as before. You can add it
+  to an existing dedicated system the same way, and `enable --no-i3` goes back.
 - **Computers with a desktop:** the desktop stays off, so `enable` warns about
   it and asks a second time. If the computer is also used for other work, just
   run `arms` in a terminal window instead.
@@ -73,7 +79,7 @@ but not a command line. It needs systemd and `sudo`.
 - **Printers:** install CUPS before running it, or run it again afterwards, so
   that ARMS is allowed to add printers.
 - **Undoing it:** `sudo arms-dedicated disable`, or uninstalling ARMS, brings
-  the normal login back. The records stay in `/opt/arms`.
+  the normal login back. The records stay in `/opt/arms`, and i3 stays installed.
 
 The Raspberry Pi image below is already set up this way.
 
@@ -347,7 +353,7 @@ The codebase is organized as:
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
 - `arms/printing.py` - printing and printer setup through CUPS
-- `arms/console.py` - simpler box characters for screens without a desktop
+- `arms/console.py` - box characters that suit the terminal
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
   signout, signin, maintenance, optics, personnel, armorers, branding,
