@@ -3335,6 +3335,8 @@ def test_logs_out_when_idle(monkeypatch, tmp_path):
             # An administrator can change the time, or turn it off.
             await _press(app, pilot, "armorers")
             choice = app.screen.query_one("#idle_minutes", Select)
+            for button in app.screen.query("#admin_actions Button"):  # at 80 columns
+                assert button.parent.region.contains_region(button.region), f"{button.id} is cut off"
             assert choice.value == 15
             choice.value = 5
             await pilot.pause()

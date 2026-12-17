@@ -144,11 +144,11 @@ class ArmorersScreen(Screen):
             with Horizontal(classes="actions"):
                 yield Button("Change My Password", id="change_password", variant="primary")
                 yield Button("Back", id="back")
-            with Horizontal(classes="actions", id="admin_actions"):
+            with Horizontal(classes="actions compact", id="admin_actions"):
                 yield Button("Add Armorer", id="add", variant="primary")
                 yield Button("Reset Password", id="reset_password")
                 yield Button("Toggle Admin", id="toggle_admin")
-                yield Button("Deactivate/Reactivate", id="toggle_active", variant="warning")
+                yield Button("(De)activate", id="toggle_active", variant="warning")
             with Horizontal(classes="field-row", id="idle_row"):
                 yield Label("Log out when ARMS isn't used for:")
                 yield Select(
