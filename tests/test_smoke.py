@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
+import errno
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +27,7 @@ from arms import auth as _auth
 from arms import backup as _backup
 from arms import branding as _branding
 from arms import db as _db
+from arms import mtp as _mtp
 from arms import storage as _storage
 from arms import system as _system
 from arms.app import ArmsApp
@@ -2587,6 +2591,7 @@ def _fake_system(folder: Path, monkeypatch):
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("ARMS_DEDICATED", "1")
     monkeypatch.setattr(_system, "USB_DIR", folder / "usb")
+    monkeypatch.setattr(_mtp, "USB_DEVICES", folder / "phones")  # none, unless _FakePhone adds one
     monkeypatch.setattr(_system, "UPDATE_LOG", folder / "update.log")
     try:
         yield
@@ -2667,6 +2672,149 @@ def test_save_pdf_to_usb(monkeypatch, tmp_path):
             assert (usb / f"DA2062-{_db.now_str()}.pdf").exists()
 
     with _redirected_banner_path(), _fake_cups(tmp_path / "cups"), _fake_system(folder, monkeypatch):
+        asyncio.run(run())
+
+
+class _FakePhone:
+    """The USB devices Linux would list for a phone, and the phone's side of
+    MTP behind os.open() and fcntl.ioctl()."""
+
+    PACKET = 512
+
+    def __init__(self, folder: Path, monkeypatch):
+        self.files: dict[str, bytes] = {}
+        self.folders = {7: "DCIM", 8: "Download"}
+        self.locked = self.full = False
+        self._received = b""
+        self._replies: list[bytes] = []
+        interface, device = folder / "1-2:1.0", folder / "1-2"
+        for path, text in {
+            device / "manufacturer": "Google", device / "product": "Pixel_9",
+            device / "busnum": "1", device / "devnum": "5",
+            interface / "interface": "MTP", interface / "bInterfaceNumber": "00",
+            interface / "ep_81/type": "Bulk", interface / "ep_81/bEndpointAddress": "81",
+            interface / "ep_81/wMaxPacketSize": "0200", interface / "ep_01/type": "Bulk",
+            interface / "ep_01/bEndpointAddress": "01", interface / "ep_01/wMaxPacketSize": "0200",
+            interface / "ep_82/type": "Interrupt", interface / "ep_82/bEndpointAddress": "82",
+            # An iPhone and a phone that's only charging, which must not be offered.
+            folder / "1-3/idVendor": "05ac", folder / "1-3:1.0/bInterfaceClass": "06",
+            folder / "1-3:1.0/bInterfaceSubClass": "01", folder / "1-3:1.0/bInterfaceProtocol": "01",
+            folder / "1-4:1.0/bInterfaceClass": "ff",
+        }.items():  # fmt: skip
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text + "\n")
+        real_open = os.open
+
+        def fake_open(path, *args, **kwargs):
+            if path == "/dev/bus/usb/001/005":
+                return real_open("/dev/null", os.O_RDWR)
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(_mtp.os, "open", fake_open)
+        monkeypatch.setattr(_mtp.fcntl, "ioctl", self._ioctl)
+
+    def _ioctl(self, fd, request, argument):
+        if request != _mtp._BULK:
+            return 0
+        if argument.endpoint == 0x01:
+            data = ctypes.string_at(argument.data, argument.length)
+            self._received += data
+            # As on Android, a transfer only ends with a packet that isn't full.
+            if len(data) % self.PACKET or not data:
+                self._handle(self._received)
+                self._received = b""
+            return argument.length
+        if not self._replies:
+            raise TimeoutError(errno.ETIMEDOUT, "")
+        reply = self._replies.pop(0)
+        ctypes.memmove(argument.data, reply, len(reply))
+        return len(reply)
+
+    def _handle(self, block: bytes):
+        length, kind, code, transaction = struct.unpack_from("<IHHI", block)
+        assert length == len(block)
+        answer, result = None, 0x2001
+        if kind == 1:
+            parameters = struct.unpack(f"<{(length - 12) // 4}I", block[12:])
+            if code in (0x100C, 0x100D):
+                self._parameters = parameters or None
+                return  # the data comes next
+            if code == 0x1004:
+                answer = struct.pack("<I", 0) if self.locked else struct.pack("<II", 1, 0x10001)
+            elif code == 0x1007:
+                assert parameters == (0x10001, 0, 0xFFFFFFFF)
+                answer = struct.pack(f"<{len(self.folders) + 1}I", len(self.folders), *self.folders)
+            elif code == 0x1008:
+                name = self.folders[parameters[0]] + "\0"
+                answer = struct.pack("<IH46x", 0x10001, 0x3001) + bytes([len(name)]) + name.encode("utf-16-le")
+        elif code == 0x100C:
+            assert self._parameters == (0x10001, 8), "not in the Download folder"
+            self._size = struct.unpack_from("<I", block, 12 + 8)[0]
+            self._name = block[12 + 53 :][: block[12 + 52] * 2].decode("utf-16-le").rstrip("\0")
+            if self.full:
+                result = 0x200C
+        elif code == 0x100D:
+            assert len(block) - 12 == self._size
+            self.files[self._name] = block[12:]
+        if answer is not None:
+            # In two parts, with the header on its own, as some phones do.
+            self._replies += [struct.pack("<IHHI", 12 + len(answer), 2, code, transaction), answer]
+        self._replies.append(struct.pack("<IHHI", 12, 3, result, transaction))
+
+
+def test_send_to_phone(monkeypatch, tmp_path):
+    phone = _FakePhone(tmp_path / "phones", monkeypatch)
+    monkeypatch.setattr(_mtp, "USB_DEVICES", tmp_path / "phones")
+    [found] = _mtp.phones()
+    assert found.name == "Google Pixel 9"
+    # Around the sizes of a packet and of a block, less the 12-byte header.
+    for size in (0, 1, 499, 500, 501, 1012, 16371, 16372, 16373, 16384, 100_000):
+        path = tmp_path / f"{size}.pdf"
+        path.write_bytes(os.urandom(size))
+        _mtp.send_file(found, path)
+        assert phone.files[path.name] == path.read_bytes(), size
+    phone.full = True
+    with pytest.raises(_mtp.MtpError, match="full"):
+        _mtp.send_file(found, path)
+    phone.locked = True
+    with pytest.raises(_mtp.MtpError, match="Unlock the phone"):
+        _mtp.send_file(found, path)
+
+
+def test_save_to_phone_from_dialogs(monkeypatch, tmp_path):
+    """A PDF and a backup, on an 80x24 terminal."""
+
+    async def run():
+        phone = _FakePhone(tmp_path / "phones", monkeypatch)
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def save(*buttons):
+                for button_id in buttons:
+                    await _press(app, pilot, button_id)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                app.screen.query_one("#drive", Select).value = "1-2:1.0"  # there's a drive as well
+                await pilot.pause()
+                for button in app.screen.query(Button):
+                    assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+                await _press(app, pilot, "save_to_usb")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            await save("mal", "print_mal", "usb_pdf")
+            [(name, data)] = phone.files.items()
+            assert name.startswith(f"MAL-{_db.now_str()}-") and data.startswith(b"%PDF-")
+            await _press(app, pilot, "back")
+            await save("backups", "usb_backup")
+            name, data = list(phone.files.items())[-1]
+            assert name.endswith(".db") and data.startswith(b"SQLite format 3")
+            assert "usb-mount" not in (tmp_path / "log").read_text()
+            assert "phone-access" in (tmp_path / "log").read_text()
+
+    with _redirected_banner_path(), _fake_cups(tmp_path), _fake_system(tmp_path, monkeypatch):
         asyncio.run(run())
 
 

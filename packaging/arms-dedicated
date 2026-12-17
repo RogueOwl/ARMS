@@ -76,7 +76,7 @@ write_rules() {
     tmp="$(mktemp)"
     rules="/usr/bin/systemctl poweroff, /usr/bin/systemctl reboot"
     for rule in 'set-clock *' 'set-timezone *' wifi-scan 'wifi-on *' 'wifi-connect *' \
-            'wifi-forget *' 'set-address *' 'usb-mount *' usb-unmount \
+            'wifi-forget *' 'set-address *' 'usb-mount *' usb-unmount phone-access \
             'set-ssh on' 'set-ssh off' update-linux 'update-arms *'; do
         rules="$rules, /usr/bin/arms-dedicated $rule"
     done
@@ -578,6 +578,22 @@ usb_mount() {
     fi
 }
 
+# Lets ARMS talk to connected phones, until they're unplugged. Only devices
+# that offer file transfer (MTP), as found by arms/mtp.py too.
+phone_access() {
+    need_root phone-access
+    for interface in /sys/bus/usb/devices/*:*; do
+        device="${interface%:*}"
+        if [ -s "$interface/interface" ]; then
+            grep -q MTP "$interface/interface" || continue
+        else
+            kind="$(cat "$interface/bInterfaceClass" "$interface/bInterfaceSubClass" "$interface/bInterfaceProtocol" 2>/dev/null)"
+            [ "$(echo $kind)" = "06 01 01" ] && [ "$(cat "$device/idVendor")" != 05ac ] || continue
+        fi
+        chown "$ACCOUNT" "$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$device/busnum")" "$(cat "$device/devnum")")"
+    done
+}
+
 usb_unmount() {
     need_root usb-unmount
     if mountpoint -q "$USB"; then umount "$USB"; fi
@@ -761,6 +777,7 @@ case "$command" in
     set-address) set_address "$@" ;;
     usb-mount) usb_mount "$@" ;;
     usb-unmount) usb_unmount ;;
+    phone-access) phone_access ;;
     set-ssh) set_ssh "$@" ;;
     update-linux) start_update ;;
     update-arms) update_arms "$@" ;;

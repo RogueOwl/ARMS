@@ -15,6 +15,7 @@ import platform
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ from datetime import datetime
 from importlib import metadata
 from pathlib import Path
 
-from arms import backup
+from arms import backup, mtp
 
 USB_DIR = Path("/run/arms-usb")  # also in packaging/arms-dedicated
 UPDATE_LOG = Path("/run/arms-update.log")  # this too
@@ -58,6 +59,7 @@ class UsbDrive:
     name: str  # such as sdb1
     label: str
     format: str
+    phone: mtp.Phone | None = None  # if it's an Android phone instead
 
 
 def is_dedicated() -> bool:
@@ -359,22 +361,32 @@ def usb_drives() -> list[UsbDrive]:
     return drives
 
 
+def usb_drives_and_phones() -> list[UsbDrive]:
+    """Everything that files can be saved to."""
+    return usb_drives() + [
+        UsbDrive(phone.interface, f"{phone.name} (phone)", "mtp", phone) for phone in mtp.phones()
+    ]
+
+
 def _tree(device: dict) -> list[dict]:
     return [device] + [below for child in device.get("children", []) for below in _tree(child)]
 
 
 def back_up_to_usb(db_path: Path, drive: UsbDrive) -> str:
     """Returns the new file's name. The drive can be unplugged afterwards."""
-    return _save_to_usb(drive, lambda: backup.manual_backup(db_path, USB_DIR))
+    return _save_to_usb(drive, lambda folder: backup.manual_backup(db_path, folder))
 
 
 def save_pdf_to_usb(data: bytes, stem: str, drive: UsbDrive) -> str:
     """Saves it as "<stem>.pdf", with a number added if there already is one.
     Returns the file's name. The drive can be unplugged afterwards."""
     stem = re.sub(r'[<>:"/\\|?*]', "-", stem)  # not allowed on FAT32 and exFAT
+    if drive.phone:
+        # Looking for a free name can take long, as phones list files slowly.
+        stem += f"-{datetime.now():%H%M%S}"
 
-    def save() -> Path:
-        path = free_path(USB_DIR, stem)
+    def save(folder: Path) -> Path:
+        path = free_path(folder, stem)
         try:
             with path.open("xb") as file:
                 try:
@@ -400,12 +412,15 @@ def free_path(folder: Path, stem: str) -> Path:
     return path
 
 
-def _save_to_usb(drive: UsbDrive, save: Callable[[], Path]) -> str:
+def _save_to_usb(drive: UsbDrive, save: Callable[[Path], Path]) -> str:
+    """save() gets a folder, and returns the file it made there."""
+    if drive.phone:
+        return _save_to_phone(drive.phone, save)
     if drive.format not in ("vfat", "exfat"):
         raise CommandError("That drive can't be used. Format it as FAT32 or exFAT on another computer first.")
     _as_root("usb-mount", drive.name, timeout=60)
     try:
-        path = save()
+        path = save(USB_DIR)
     except (backup.BackupError, CommandError) as exc:
         try:
             _as_root("usb-unmount", timeout=300)
@@ -415,6 +430,17 @@ def _save_to_usb(drive: UsbDrive, save: Callable[[], Path]) -> str:
     # Waits until everything is really written, which can take a while.
     _as_root("usb-unmount", timeout=300)
     return path.name
+
+
+def _save_to_phone(phone: mtp.Phone, save: Callable[[Path], Path]) -> str:
+    _as_root("phone-access")
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            path = save(Path(folder))
+            mtp.send_file(phone, path)
+    except (backup.BackupError, mtp.MtpError, OSError) as exc:
+        raise CommandError(str(exc)) from None
+    return f"{path.name} in the phone's Download folder"
 
 
 # --- Updates ---

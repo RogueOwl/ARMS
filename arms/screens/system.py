@@ -241,20 +241,25 @@ class ClockModal(_SystemActions, ModalScreen[None]):
 
 
 class _UsbSaveModal(_SystemActions, ModalScreen[bool]):
-    """Picks a USB drive and saves something to it. Subclasses set these and
+    """Picks a USB drive or Android phone and saves something to it. Subclasses set these and
     define save(), which runs in a thread and returns the new file's name."""
 
     explanation = ""
     button = "Save"
-    progress = "Saving. Don't unplug the drive yet..."
+    progress = "Saving. Don't unplug it yet..."
 
     def save(self, drive: system.UsbDrive) -> str:
         raise NotImplementedError
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="form-box"):
-            yield Static(self.explanation, classes="stats", markup=False)
-            yield Select([], id="drive", prompt="No USB drive found")
+            yield Static(
+                f"{self.explanation}\n\nFor an Android phone, unlock it and choose File transfer in its "
+                "USB notification, then choose Look Again.",
+                classes="stats",
+                markup=False,
+            )
+            yield Select([], id="drive", prompt="No USB drive or phone found")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
                 yield Button(self.button, variant="primary", id="save_to_usb")
@@ -266,12 +271,12 @@ class _UsbSaveModal(_SystemActions, ModalScreen[bool]):
         self.run_worker(self._load())
 
     async def _load(self) -> None:
-        worked, drives = await self._perform("", system.usb_drives)
+        worked, drives = await self._perform("", system.usb_drives_and_phones)
         if not worked:
             return
         self._drives = {drive.name: drive for drive in drives}
         select = self.query_one("#drive", Select)
-        select.prompt = "Select a USB drive" if drives else "No USB drive found"
+        select.prompt = "Select a USB drive or phone" if drives else "No USB drive or phone found"
         select.set_options([(Text(drive.label), drive.name) for drive in drives])
         if len(drives) == 1:
             select.value = drives[0].name
@@ -285,24 +290,24 @@ class _UsbSaveModal(_SystemActions, ModalScreen[bool]):
         elif event.button.id == "save_to_usb":
             select = self.query_one("#drive", Select)
             if select.is_blank():
-                self._set_error("Plug in a USB drive, then choose Look Again.")
+                self._set_error("Plug in a USB drive or phone, then choose Look Again.")
                 return
             self.run_worker(self._save(self._drives[select.value]))
 
     async def _save(self, drive: system.UsbDrive) -> None:
         worked, name = await self._perform(self.progress, self.save, drive)
         if worked:
-            self.app.notify(f"Saved {name}. You can unplug the drive now.", timeout=15, markup=False)
+            self.app.notify(f"Saved {name}. You can unplug it now.", timeout=15, markup=False)
             self.dismiss(True)
 
 
 class UsbBackupModal(_UsbSaveModal):
     explanation = (
-        "Copy the database to a USB drive. It holds the roster and everything else in "
-        "ARMS, so keep the drive somewhere safe."
+        "Copy the database to a USB drive or phone. It holds the roster and everything else "
+        "in ARMS, so keep the copy somewhere safe."
     )
     button = "Back Up"
-    progress = "Backing up. Don't unplug the drive yet..."
+    progress = "Backing up. Don't unplug it yet..."
 
     def save(self, drive: system.UsbDrive) -> str:
         return system.back_up_to_usb(self.app.db_path, drive)
@@ -313,7 +318,7 @@ class UsbPdfModal(_UsbSaveModal):
         super().__init__()
         self.data = data
         self.stem = stem
-        self.explanation = f"Save {stem}.pdf to a USB drive, to print it from another computer."
+        self.explanation = f"Save {stem}.pdf to a USB drive or phone, to open or print it there."
 
     def save(self, drive: system.UsbDrive) -> str:
         return system.save_pdf_to_usb(self.data, self.stem, drive)

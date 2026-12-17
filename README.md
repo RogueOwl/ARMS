@@ -100,6 +100,9 @@ address, clock, disk space and versions, and has:
   when it's safe to unplug. It's on the Backups screen too.
   **To USB...** in the print dialogs (MAL and DA 2062s) saves the PDF to a drive
   the same way.
+  Both can also save to an **Android phone** or tablet connected by USB: unlock
+  it, tap its USB notification, choose *File transfer*, then choose **Look
+  Again** in ARMS. Files go in the phone's Download folder.
 - **Updates** (administrators only) installs one of:
   - *Linux updates*, from the internet. Not on Arch, where a new Python version
     can stop ARMS until its package is rebuilt; update that from a Linux login.
@@ -355,6 +358,7 @@ The codebase is organized as:
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
 - `arms/printing.py` - printing and printer setup through CUPS
+- `arms/mtp.py` - copying files to an Android phone
 - `arms/console.py` - box characters that suit the terminal
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
