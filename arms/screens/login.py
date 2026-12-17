@@ -11,11 +11,15 @@ from arms import auth, branding, db
 
 
 class LoginScreen(Screen):
+    def __init__(self, notice: str = "") -> None:
+        super().__init__()
+        self.notice = notice
+
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="screen-content"):
             yield Static(branding.get_banner(), classes="banner", markup=False)
             with Vertical(classes="form-box"):
-                yield Static("ARMS login", classes="stats")
+                yield Static(self.notice or "ARMS login", classes="stats")
                 yield Input(placeholder="Username", id="username")
                 yield Input(placeholder="Password", password=True, id="password")
                 yield Label("", id="error", classes="error")

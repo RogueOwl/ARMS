@@ -142,3 +142,11 @@ Input.filter {
     max-height: 6;
     margin-bottom: 1;
 }
+
+#idle_row {
+    margin-top: 1;
+}
+
+#idle_minutes {
+    width: 20;
+}

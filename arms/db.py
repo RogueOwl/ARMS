@@ -775,6 +775,19 @@ def get_setting(conn, name: str) -> str:
     return row["value"] if row else ""
 
 
+IDLE_MINUTES = 15
+
+
+def get_idle_minutes(conn) -> int:
+    """After how many minutes without use ARMS logs out. 0 means never."""
+    value = get_setting(conn, "idle_logout_minutes")
+    return int(value) if value.isdecimal() else IDLE_MINUTES
+
+
+def set_idle_minutes(conn, minutes: int) -> None:
+    set_setting(conn, "idle_logout_minutes", str(minutes))
+
+
 def set_setting(conn, name: str, value: str) -> None:
     conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, value))
     conn.commit()

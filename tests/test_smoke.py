@@ -31,6 +31,7 @@ from arms import mtp as _mtp
 from arms import storage as _storage
 from arms import system as _system
 from arms.app import ArmsApp
+from arms.screens.login import LoginScreen
 from arms.screens.optics import AssignOpticModal
 
 
@@ -3244,6 +3245,125 @@ def test_two_sessions_cannot_change_the_same_weapon():
                     _db.close_service_record(app.conn, record, user["id"], "2026-01-05", "Other")
                 assert _db.get_weapon(app.conn, weapon)["status"] == "in_arms_room"
                 other.close()
+
+    with _redirected_banner_path():
+        asyncio.run(run())
+
+
+def test_logs_out_when_idle(monkeypatch, tmp_path):
+    from arms import app as _app_module
+
+    clock = [1000.0]
+    monkeypatch.setattr(_app_module, "_now", lambda: clock[0])
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def wait(seconds):
+                clock[0] += seconds
+                app._check_idle()
+                await pilot.pause()
+                await pilot.pause()
+
+            def warnings():
+                return [n for n in app._notifications if n.title == "Logging out soon"]
+
+            async def log_in():
+                app.login(_db.get_user_by_username(app.conn, "alice"))
+                await pilot.pause()
+
+            _add_user(app.conn)
+            _db.create_weapon(app.conn, "R1", "W1", "M4A1")
+            _db.create_personnel(app.conn, "Smith")
+            await wait(10_000)
+            assert not warnings(), "nobody is logged in yet"
+
+            # A warning first; answering it changes nothing in the open form.
+            await log_in()
+            await _press(app, pilot, "signout")
+            form = app.screen
+            form.query_one("#notes", Input).value = "half filled in"
+            form.query_one("#personnel", Select).value = 1
+            form.query_one("#signout").focus()
+            await wait(14 * 60)
+            assert not warnings()
+            await wait(45)
+            assert warnings()
+            await pilot.press("enter")  # on the Sign Out button
+            await pilot.pause()
+            assert not warnings()
+            assert not app.conn.execute("SELECT 1 FROM signouts").fetchall(), "the key only answers the warning"
+            assert form.query_one("#notes", Input).value == "half filled in"
+            assert form.query_one("#personnel", Select).value == 1
+            await wait(14 * 60)
+            assert app.screen is form
+
+            # Keys count as use, and then it logs out, from any depth.
+            await pilot.press("tab")
+            await wait(14 * 60)
+            assert app.screen is form
+            await wait(60)
+            assert isinstance(app.screen, LoginScreen) and app.current_user is None
+            assert "15 minutes" in str(app.screen.query_one(".stats").render())
+            assert len(app.screen_stack) == 2
+            assert not warnings()
+
+            # A key pressed right after standby comes too late.
+            await log_in()
+            await _press(app, pilot, "armorers")
+            await _press(app, pilot, "add")
+            clock[0] += 3600
+            await pilot.press("x")
+            await pilot.pause()
+            assert isinstance(app.screen, LoginScreen)
+            assert app.screen.query_one("#username", Input).value == ""
+
+            # Not while something is running, or while ARMS has to be restarted.
+            await log_in()
+            finish = asyncio.Event()
+            worker = app.run_worker(finish.wait())
+            await wait(3600)
+            assert app.current_user is not None
+            finish.set()
+            await worker.wait()
+            app.screen.must_stay_open = True
+            await wait(3600)
+            assert app.current_user is not None
+            app.screen.must_stay_open = False
+
+            # An administrator can change the time, or turn it off.
+            await _press(app, pilot, "armorers")
+            choice = app.screen.query_one("#idle_minutes", Select)
+            assert choice.value == 15
+            choice.value = 5
+            await pilot.pause()
+            assert _db.get_idle_minutes(app.conn) == app.idle_minutes == 5
+            choice.value = 0
+            await pilot.pause()
+            await wait(100_000)
+            assert app.current_user is not None
+            app.logout()
+            await pilot.pause()
+            await log_in()
+            assert app.idle_minutes == 0
+
+            # From every screen.
+            app.idle_minutes = 15
+            names = [b.id for b in app.screen.query(".menu-grid Button") if b.id not in ("logout", "printers")]
+            for name in names:
+                await _press(app, pilot, name)
+                await app.workers.wait_for_complete()
+                assert len(app.screen_stack) == 3, name
+                await wait(3600)
+                assert isinstance(app.screen, LoginScreen), name
+                await log_in()
+                app.idle_minutes = 15
+
+            _db.set_user_admin(app.conn, 1, False)
+            await log_in()
+            await _press(app, pilot, "armorers")
+            assert not app.screen.query_one("#idle_row").display
 
     with _redirected_banner_path():
         asyncio.run(run())

@@ -241,8 +241,9 @@ class ClockModal(_SystemActions, ModalScreen[None]):
 
 
 class _UsbSaveModal(_SystemActions, ModalScreen[bool]):
-    """Picks a USB drive or Android phone and saves something to it. Subclasses set these and
-    define save(), which runs in a thread and returns the new file's name."""
+    """Picks a USB drive or Android phone and saves something to it.
+    Subclasses set these and define save(), which runs in a thread and returns
+    the new file's name."""
 
     explanation = ""
     button = "Save"
@@ -326,8 +327,11 @@ class UsbPdfModal(_UsbSaveModal):
 
 class UpdateModal(_SystemActions, ModalScreen[None]):
     """Installs Linux updates from the internet, or a new ARMS from a USB
-    drive or phone. Can't be closed while that runs, or after ARMS was replaced: this
-    one would then load parts of the new version as screens are opened."""
+    drive or phone. Can't be closed while that runs, or after ARMS was
+    replaced: this one would then load parts of the new version as screens are
+    opened. must_stay_open keeps ArmsApp from logging out then."""
+
+    must_stay_open = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -413,6 +417,7 @@ class UpdateModal(_SystemActions, ModalScreen[None]):
             self.query_one("#install").display = False
             self.query_one("#look_again").display = False
             self.query_one("#close").display = not is_arms
+            self.must_stay_open = is_arms
             self.query_one("#restart").display = True
             self.query_one("#restart").focus()
             return

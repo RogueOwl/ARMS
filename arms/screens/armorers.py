@@ -11,7 +11,7 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static, Switch
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static, Switch
 
 from arms import auth, db
 from arms.sortable import SortableDataTable
@@ -129,6 +129,9 @@ class ConfirmModal(ModalScreen[bool]):
         self.dismiss(event.button.id == "confirm")
 
 
+_IDLE_CHOICES = {5: "5 minutes", 10: "10 minutes", 15: "15 minutes", 30: "30 minutes", 60: "1 hour", 0: "Never"}
+
+
 class ArmorersScreen(Screen):
     BINDINGS = [("escape", "go_back", "Back")]
 
@@ -146,6 +149,12 @@ class ArmorersScreen(Screen):
                 yield Button("Reset Password", id="reset_password")
                 yield Button("Toggle Admin", id="toggle_admin")
                 yield Button("Deactivate/Reactivate", id="toggle_active", variant="warning")
+            with Horizontal(classes="field-row", id="idle_row"):
+                yield Label("Log out when ARMS isn't used for:")
+                yield Select(
+                    [(label, minutes) for minutes, label in _IDLE_CHOICES.items()],
+                    value=self._idle_minutes(), allow_blank=False, id="idle_minutes",
+                )  # fmt: skip
         yield Footer()
 
     def on_mount(self) -> None:
@@ -154,10 +163,26 @@ class ArmorersScreen(Screen):
         # disabled buttons), same "hide what doesn't apply" reasoning as
         # SignInScreen's maintenance field.
         self.query_one("#admin_actions").display = self._is_admin()
+        self.query_one("#idle_row").display = self._is_admin()
         self._reload()
 
     def on_screen_resume(self) -> None:
         self._reload()
+
+    def _idle_minutes(self) -> int:
+        minutes = db.get_idle_minutes(self.app.conn)
+        return minutes if minutes in _IDLE_CHOICES else db.IDLE_MINUTES
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        # Also sent when the screen opens, with the value it already has.
+        if event.value == self._idle_minutes() or not self._is_admin():
+            return
+        db.set_idle_minutes(self.app.conn, event.value)
+        self.app.idle_minutes = event.value
+        self._set_message(
+            status=f"ARMS will log out after {_IDLE_CHOICES[event.value]} without use."
+            if event.value else "ARMS won't log out by itself."
+        )  # fmt: skip
 
     def _is_admin(self) -> bool:
         user = self.app.current_user
