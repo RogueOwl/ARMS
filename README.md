@@ -61,6 +61,9 @@ The screen then opens ARMS at startup instead of a login prompt or desktop.
 Quitting ARMS (Ctrl+Q) opens a menu to shut down, restart, or set the clock,
 but not a command line. It needs systemd and `sudo`.
 
+- **Computers with a desktop:** the desktop stays off, so `enable` warns about
+  it and asks a second time. If the computer is also used for other work, just
+  run `arms` in a terminal window instead.
 - **Existing records** in `/opt/arms` are used as they are. If there are none
   yet, it offers to copy in an older database that's still in your home folder. For one somewhere else, add `--import /path/to/arms.db`.
 - **System menu:** ARMS's Dashboard gets a **System** button, described below.

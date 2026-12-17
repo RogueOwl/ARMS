@@ -25,7 +25,7 @@ Usage: sudo arms-dedicated enable [--yes] [--import FILE]
 
 enable   Make this computer boot straight into ARMS instead of a login prompt
          or desktop. --import copies an existing ARMS database in, and --yes
-         skips the questions.
+         skips the questions (a warning about a desktop is still shown).
 disable  Go back to the normal login. ARMS's data is kept.
 
 Also: sudo arms-dedicated data-folder
@@ -38,6 +38,14 @@ die() { echo "error: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || die "run this as root, e.g. sudo arms-dedicated $1"; }
 has_kmscon() { [ -e /usr/lib/systemd/system/kmsconvt@.service ]; }
 systemd_running() { [ -d /run/systemd/system ]; }
+# Any session a login screen could offer, or a login screen that starts by itself.
+has_desktop() {
+    for file in /usr/share/xsessions/*.desktop /usr/share/wayland-sessions/*.desktop \
+            /etc/systemd/system/display-manager.service; do
+        [ ! -e "$file" ] || return 0
+    done
+    return 1
+}
 updating() { systemctl --quiet is-active arms-update.service; }
 
 ask() {
@@ -133,6 +141,21 @@ This makes the computer a dedicated ARMS system. From the next restart:
 
 EOF
         ask "Continue?" || { echo "Nothing was changed."; exit 1; }
+    fi
+    if has_desktop; then
+        cat >&2 <<'EOF'
+
+WARNING: this computer has a desktop environment.
+It will no longer start, so nobody can use this computer for anything that
+needs the desktop, such as a web browser or office programs. If people use it
+for other work, don't continue: ARMS also runs in a terminal window on the
+desktop, without arms-dedicated.
+
+EOF
+        if [ -z "$yes" ]; then
+            ask "Turn off the desktop and use this computer only for ARMS?" \
+                || { echo "Nothing was changed."; exit 1; }
+        fi
     fi
 
     # Up to 0.15.3 each account had its own database. ARMS moves it when that
