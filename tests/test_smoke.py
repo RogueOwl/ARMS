@@ -2600,6 +2600,76 @@ def test_system_menu(monkeypatch, tmp_path):
         asyncio.run(_run_system_menu(tmp_path))
 
 
+def test_save_pdf_to_usb(monkeypatch, tmp_path):
+    """From both print dialogs, on an 80x24 terminal."""
+    (tmp_path / "system").mkdir()
+    (tmp_path / "cups").mkdir()
+    folder, usb = tmp_path / "system", tmp_path / "system" / "usb"
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        _db.create_weapon(app.conn, "R1", "SN-1", "M4")
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def press(button_id):
+                await _press(app, pilot, button_id)
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            def log():
+                return (folder / "log").read_text().replace("run: -n /usr/bin/arms-dedicated ", "").splitlines()
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            await press("mal")
+            mal = app.screen
+            name = f"MAL-{_db.now_str()}"
+
+            for expected in (f"{name}.pdf", f"{name}-2.pdf"):  # never overwrites
+                await press("print_mal")
+                for button in app.screen.query(Button):
+                    assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+                await press("usb_pdf")
+                await press("save_to_usb")
+                assert app.screen is mal, "saving should close both dialogs"
+                assert (usb / expected).read_bytes().startswith(b"%PDF-")
+                assert log()[-2:] == ["usb-mount sdc1", "usb-unmount"]
+
+            # A typed name is used; cancelling goes back to the print dialog.
+            await press("print_mal")
+            dialog = app.screen
+            dialog.query_one("#pdf_path", Input).value = "/somewhere/B Co: MAL.PDF"
+            await press("usb_pdf")
+            await press("cancel")
+            assert app.screen is dialog
+            await press("usb_pdf")
+            await press("save_to_usb")
+            assert (usb / "B Co- MAL.pdf").exists()
+
+            # A failed save is shown, and the drive is still released.
+            await press("print_mal")
+            await press("usb_pdf")
+            usb.rename(folder / "gone")
+            await press("save_to_usb")
+            assert "Could not save" in str(app.screen.query_one("#system_error", Label).render())
+            assert log()[-1] == "usb-unmount"
+            (folder / "gone").rename(usb)
+            await press("cancel")
+            await press("cancel")
+            await press("back")
+
+            await press("hand_receipts")
+            app.screen.query_one("#receipt_weapons").focus()
+            await pilot.press("ctrl+a")
+            await press("print_receipts")
+            await press("usb_pdf")
+            await press("save_to_usb")
+            assert (usb / f"DA2062-{_db.now_str()}.pdf").exists()
+
+    with _redirected_banner_path(), _fake_cups(tmp_path / "cups"), _fake_system(folder, monkeypatch):
+        asyncio.run(run())
+
+
 def test_system_menu_only_on_dedicated_systems(monkeypatch):
     monkeypatch.delenv("ARMS_DEDICATED", raising=False)
 
@@ -2739,13 +2809,13 @@ async def _run_system_menu(folder: Path):
         await press("usb_backup")
         check_buttons()
         assert app.screen.query_one("#drive", Select).value == "sdc1"
-        await press("back_up")
+        await press("save_to_usb")
         assert app.screen is menu
         assert log()[-2:] == ["arms-dedicated usb-mount sdc1", "arms-dedicated usb-unmount"]
         assert len(list((folder / "usb").glob("arms-*.db"))) == 1
         (folder / "usb").rename(folder / "gone")
         await press("usb_backup")
-        await press("back_up")
+        await press("save_to_usb")
         assert "doesn't exist" in error() and log()[-1] == "arms-dedicated usb-unmount"
         await press("cancel")
 

@@ -240,18 +240,24 @@ class ClockModal(_SystemActions, ModalScreen[None]):
         self.dismiss()
 
 
-class UsbBackupModal(_SystemActions, ModalScreen[None]):
+class _UsbSaveModal(_SystemActions, ModalScreen[bool]):
+    """Picks a USB drive and saves something to it. Subclasses set these and
+    define save(), which runs in a thread and returns the new file's name."""
+
+    explanation = ""
+    button = "Save"
+    progress = "Saving. Don't unplug the drive yet..."
+
+    def save(self, drive: system.UsbDrive) -> str:
+        raise NotImplementedError
+
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="form-box"):
-            yield Static(
-                "Copy the database to a USB drive. It holds the roster and everything else in "
-                "ARMS, so keep the drive somewhere safe.",
-                classes="stats",
-            )
+            yield Static(self.explanation, classes="stats", markup=False)
             yield Select([], id="drive", prompt="No USB drive found")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Back Up", variant="primary", id="back_up")
+                yield Button(self.button, variant="primary", id="save_to_usb")
                 yield Button("Look Again", id="look_again")
                 yield Button("Cancel", id="cancel")
 
@@ -269,27 +275,48 @@ class UsbBackupModal(_SystemActions, ModalScreen[None]):
         select.set_options([(Text(drive.label), drive.name) for drive in drives])
         if len(drives) == 1:
             select.value = drives[0].name
-        self.query_one("#back_up" if drives else "#look_again", Button).focus()
+        self.query_one("#save_to_usb" if drives else "#look_again", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
-            self.dismiss()
+            self.dismiss(False)
         elif event.button.id == "look_again":
             self.run_worker(self._load())
-        elif event.button.id == "back_up":
+        elif event.button.id == "save_to_usb":
             select = self.query_one("#drive", Select)
             if select.is_blank():
                 self._set_error("Plug in a USB drive, then choose Look Again.")
                 return
-            self.run_worker(self._back_up(self._drives[select.value]))
+            self.run_worker(self._save(self._drives[select.value]))
 
-    async def _back_up(self, drive: system.UsbDrive) -> None:
-        worked, name = await self._perform(
-            "Backing up. Don't unplug the drive yet...", system.back_up_to_usb, self.app.db_path, drive
-        )
+    async def _save(self, drive: system.UsbDrive) -> None:
+        worked, name = await self._perform(self.progress, self.save, drive)
         if worked:
             self.app.notify(f"Saved {name}. You can unplug the drive now.", timeout=15, markup=False)
-            self.dismiss()
+            self.dismiss(True)
+
+
+class UsbBackupModal(_UsbSaveModal):
+    explanation = (
+        "Copy the database to a USB drive. It holds the roster and everything else in "
+        "ARMS, so keep the drive somewhere safe."
+    )
+    button = "Back Up"
+    progress = "Backing up. Don't unplug the drive yet..."
+
+    def save(self, drive: system.UsbDrive) -> str:
+        return system.back_up_to_usb(self.app.db_path, drive)
+
+
+class UsbPdfModal(_UsbSaveModal):
+    def __init__(self, data: bytes, stem: str) -> None:
+        super().__init__()
+        self.data = data
+        self.stem = stem
+        self.explanation = f"Save {stem}.pdf to a USB drive, to print it from another computer."
+
+    def save(self, drive: system.UsbDrive) -> str:
+        return system.save_pdf_to_usb(self.data, self.stem, drive)
 
 
 class UpdateModal(_SystemActions, ModalScreen[None]):

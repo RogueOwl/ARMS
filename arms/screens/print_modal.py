@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 
 from textual.app import ComposeResult
@@ -10,7 +11,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static
 
-from arms import db, printing
+from arms import db, printing, system
 
 
 def _default_pdf_path(short_name: str) -> Path:
@@ -18,13 +19,11 @@ def _default_pdf_path(short_name: str) -> Path:
     folder = Path.home() / "Documents"
     if not folder.is_dir():
         folder = Path.home()
-    stem = f"{short_name.replace(' ', '-')}-{db.now_str()}"
-    path = folder / f"{stem}.pdf"
-    number = 2
-    while path.exists():
-        path = folder / f"{stem}-{number}.pdf"
-        number += 1
-    return path
+    return system.free_path(folder, _default_stem(short_name))
+
+
+def _default_stem(short_name: str) -> str:
+    return f"{short_name.replace(' ', '-')}-{db.now_str()}"
 
 
 class PrintModal(ModalScreen[bool]):
@@ -42,12 +41,15 @@ class PrintModal(ModalScreen[bool]):
         with VerticalScroll(classes="form-box tight"):
             yield Static(self.heading, classes="stats")
             yield Select([], id="printer", prompt="Looking for printers...", disabled=True)
-            yield Input(value=str(_default_pdf_path(self.short_name)), placeholder="PDF file", id="pdf_path")
+            self._suggested_path = str(_default_pdf_path(self.short_name))
+            yield Input(value=self._suggested_path, placeholder="PDF file", id="pdf_path")
             # markup=False: shows file paths and messages from the print system.
             yield Label("", id="print_error", classes="error", markup=False)
-            with Horizontal(classes="actions"):
+            with Horizontal(classes="actions compact"):
                 yield Button("Print", variant="primary", id="print", disabled=True)
                 yield Button("Save PDF", id="save_pdf")
+                if system.is_dedicated():  # elsewhere, ARMS may not open drives
+                    yield Button("To USB...", id="usb_pdf")
                 yield Button("Cancel", id="cancel")
 
     def on_mount(self) -> None:
@@ -72,6 +74,8 @@ class PrintModal(ModalScreen[bool]):
             self.dismiss(False)
         elif event.button.id == "save_pdf":
             self._save_pdf()
+        elif event.button.id == "usb_pdf":
+            self._save_to_usb()
         elif event.button.id == "print":
             select = self.query_one("#printer", Select)
             if select.is_blank():
@@ -99,6 +103,22 @@ class PrintModal(ModalScreen[bool]):
             return
         self.app.notify(f"{self.short_name} sent to {printer}.", markup=False)
         self.dismiss(True)
+
+    def _save_to_usb(self) -> None:
+        from arms.screens.system import UsbPdfModal
+
+        # Only the name typed there matters, as the folder is on this computer.
+        # Unless it's the suggested one, which avoids files in that folder.
+        field = self.query_one("#pdf_path", Input)
+        stem = re.sub(r"\.pdf$", "", Path(field.value.strip()).name, flags=re.IGNORECASE)
+        if not stem or field.value == self._suggested_path:
+            stem = _default_stem(self.short_name)
+        # Built here, because the database can't be used from another thread.
+        self.app.push_screen(UsbPdfModal(self.build_pdf(), stem), self._on_usb_result)
+
+    def _on_usb_result(self, saved: bool | None) -> None:
+        if saved:
+            self.dismiss(True)
 
     def _save_pdf(self) -> None:
         error = self.query_one("#print_error", Label)

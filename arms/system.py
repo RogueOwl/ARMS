@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from importlib import metadata
@@ -364,12 +365,48 @@ def _tree(device: dict) -> list[dict]:
 
 def back_up_to_usb(db_path: Path, drive: UsbDrive) -> str:
     """Returns the new file's name. The drive can be unplugged afterwards."""
+    return _save_to_usb(drive, lambda: backup.manual_backup(db_path, USB_DIR))
+
+
+def save_pdf_to_usb(data: bytes, stem: str, drive: UsbDrive) -> str:
+    """Saves it as "<stem>.pdf", with a number added if there already is one.
+    Returns the file's name. The drive can be unplugged afterwards."""
+    stem = re.sub(r'[<>:"/\\|?*]', "-", stem)  # not allowed on FAT32 and exFAT
+
+    def save() -> Path:
+        path = free_path(USB_DIR, stem)
+        try:
+            with path.open("xb") as file:
+                try:
+                    file.write(data)
+                    file.flush()
+                except OSError:
+                    path.unlink(missing_ok=True)  # incomplete, such as on a full drive
+                    raise
+        except (OSError, ValueError) as exc:
+            raise CommandError(f"Could not save: {getattr(exc, 'strerror', None) or exc}") from None
+        return path
+
+    return _save_to_usb(drive, save)
+
+
+def free_path(folder: Path, stem: str) -> Path:
+    """"<stem>.pdf" in that folder, or "<stem>-2.pdf" and so on if it's taken."""
+    path = folder / f"{stem}.pdf"
+    number = 2
+    while path.exists():
+        path = folder / f"{stem}-{number}.pdf"
+        number += 1
+    return path
+
+
+def _save_to_usb(drive: UsbDrive, save: Callable[[], Path]) -> str:
     if drive.format not in ("vfat", "exfat"):
         raise CommandError("That drive can't be used. Format it as FAT32 or exFAT on another computer first.")
     _as_root("usb-mount", drive.name, timeout=60)
     try:
-        path = backup.manual_backup(db_path, USB_DIR)
-    except backup.BackupError as exc:
+        path = save()
+    except (backup.BackupError, CommandError) as exc:
         try:
             _as_root("usb-unmount", timeout=300)
         except CommandError:

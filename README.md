@@ -98,6 +98,8 @@ address, clock, disk space and versions, and has:
   computer normally corrects its clock by itself.
 - **Back Up to USB**: copies the database to a FAT32 or exFAT drive, and says
   when it's safe to unplug. It's on the Backups screen too.
+  **To USB...** in the print dialogs (MAL and DA 2062s) saves the PDF to a drive
+  the same way.
 - **Updates** (administrators only) installs one of:
   - *Linux updates*, from the internet. Not on Arch, where a new Python version
     can stop ARMS until its package is rebuilt; update that from a Linux login.
