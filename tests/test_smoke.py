@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -2856,3 +2858,53 @@ def test_switches_show_their_state_as_text():
 
     with _redirected_banner_path():
         asyncio.run(run())
+
+
+# In a process of its own, because use_basic_characters() can't be undone.
+_CONSOLE_SCRIPT = """
+import asyncio, sys
+from arms import console, db
+from arms.app import ArmsApp
+
+console.use_basic_characters()
+
+async def run():
+    app = ArmsApp(db_path=sys.argv[1])
+    db.create_user(app.conn, "bob", "x", "x", is_admin=True)
+    for n in range(40):
+        db.create_weapon(app.conn, f"R{n}", f"W{n}", "M4")
+    # Small, so that there are scrollbars.
+    async with app.run_test(size=(80, 24)) as pilot:
+        async def check(name):
+            await pilot.pause()
+            for strip in app.screen._compositor.render_strips():
+                # Partial blocks and the header's icon, which Debian's fonts lack.
+                bad = {c for c in strip.text if "\\u2580" <= c <= "\\u259f" and c not in "\\u2588\\u2591" or c == "\\u2b58"}
+                assert not bad, (name, bad, strip.text)
+
+        await check("login")
+        app.login(db.get_user_by_username(app.conn, "bob"))
+        await check("dashboard")
+        for name in ("weapons", "signout", "signin", "maintenance", "branding"):
+            app.screen.query_one("#" + name).press()
+            await pilot.pause()
+            app.notify("Hello")
+            await check(name)
+            for _ in range(8):
+                await pilot.press("tab")
+                await check(name)
+            app.pop_screen()
+            await pilot.pause()
+
+asyncio.run(run())
+"""
+
+
+def test_console_characters(tmp_path):
+    """Console fonts lack the partial blocks that Textual draws boxes with."""
+    with _redirected_banner_path():
+        result = subprocess.run(
+            [sys.executable, "-c", _CONSOLE_SCRIPT, str(tmp_path / "arms_test.db")],
+            capture_output=True, text=True, cwd=Path(__file__).parent.parent,
+        )
+    assert result.returncode == 0, result.stdout + result.stderr

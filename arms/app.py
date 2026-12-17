@@ -9,7 +9,7 @@ from pathlib import Path
 
 from textual.app import App
 
-from arms import backup, branding, db, storage
+from arms import backup, branding, console, db, storage
 from arms.screens.bootstrap import BootstrapScreen
 from arms.screens.dashboard import DashboardScreen
 from arms.screens.login import LoginScreen
@@ -74,6 +74,8 @@ def main() -> None:
             sys.exit(f"error: {exc}")
     if branding.get_banner_path() == branding.DEFAULT_BANNER_PATH:
         storage.move_banner(branding.DEFAULT_BANNER_PATH)
+    if console.is_linux_console():
+        console.use_basic_characters()
     ArmsApp(db_path=args.db_path, notice=notice).run()
 
 

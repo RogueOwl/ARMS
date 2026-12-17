@@ -347,6 +347,7 @@ The codebase is organized as:
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
 - `arms/printing.py` - printing and printer setup through CUPS
+- `arms/console.py` - simpler box characters for screens without a desktop
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
   signout, signin, maintenance, optics, personnel, armorers, branding,
