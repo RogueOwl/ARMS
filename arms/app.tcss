@@ -28,6 +28,8 @@ Screen {
 
 .error {
     color: $error;
+    /* Textual's own style for this class is a red bar, even when it's empty. */
+    background: transparent;
     height: 1;
 }
 

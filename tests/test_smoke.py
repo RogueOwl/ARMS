@@ -3137,3 +3137,16 @@ def test_console_characters(tmp_path, terminal, bad):
             env={**{k: v for k, v in os.environ.items() if k != "XTERM_VERSION"}, **terminal},
         )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_empty_error_labels_are_invisible():
+    async def run():
+        with tempfile.TemporaryDirectory() as tmp:
+            app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+            async with app.run_test(size=(100, 50)) as pilot:
+                await pilot.pause()
+                label = app.screen.query_one(".error", Label)
+                assert label.background_colors[1] == label.parent.background_colors[1]
+
+    with _redirected_banner_path():
+        asyncio.run(run())
