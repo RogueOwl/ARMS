@@ -2742,11 +2742,20 @@ class _FakePhone:
             if code == 0x1004:
                 answer = struct.pack("<I", 0) if self.locked else struct.pack("<II", 1, 0x10001)
             elif code == 0x1007:
-                assert parameters == (0x10001, 0, 0xFFFFFFFF)
-                answer = struct.pack(f"<{len(self.folders) + 1}I", len(self.folders), *self.folders)
+                assert parameters[:2] == (0x10001, 0)
+                handles = {0xFFFFFFFF: list(self.folders), 8: [100 + n for n in range(len(self.files))]}[parameters[2]]
+                answer = struct.pack(f"<{len(handles) + 1}I", len(handles), *handles)
             elif code == 0x1008:
-                name = self.folders[parameters[0]] + "\0"
-                answer = struct.pack("<IH46x", 0x10001, 0x3001) + bytes([len(name)]) + name.encode("utf-16-le")
+                if parameters[0] in self.folders:
+                    name, format, size = self.folders[parameters[0]], 0x3001, 0
+                else:
+                    name, format = list(self.files)[parameters[0] - 100], 0x3000
+                    size = len(self.files[name])
+                name += "\0"
+                answer = struct.pack("<IHHI40x", 0x10001, format, 0, size)
+                answer += bytes([len(name)]) + name.encode("utf-16-le")
+            elif code == 0x1009:
+                answer = list(self.files.values())[parameters[0] - 100]
         elif code == 0x100C:
             assert self._parameters == (0x10001, 8), "not in the Download folder"
             self._size = struct.unpack_from("<I", block, 12 + 8)[0]
@@ -2758,7 +2767,10 @@ class _FakePhone:
             self.files[self._name] = block[12:]
         if answer is not None:
             # In two parts, with the header on its own, as some phones do.
-            self._replies += [struct.pack("<IHHI", 12 + len(answer), 2, code, transaction), answer]
+            self._replies.append(struct.pack("<IHHI", 12 + len(answer), 2, code, transaction))
+            self._replies += [answer[start : start + 16384] for start in range(0, len(answer), 16384)]
+            if len(answer) % self.PACKET == 0:
+                self._replies.append(b"")
         self._replies.append(struct.pack("<IHHI", 12, 3, result, transaction))
 
 
@@ -2773,6 +2785,18 @@ def test_send_to_phone(monkeypatch, tmp_path):
         path.write_bytes(os.urandom(size))
         _mtp.send_file(found, path)
         assert phone.files[path.name] == path.read_bytes(), size
+
+    # Fetching a package: only what matches, and not under the phone's own names.
+    sizes = (1, 512, 16384, 100_000)
+    packages = [os.urandom(size) for size in sizes]
+    phone.files.update({f"arms-tui_{size} (1).deb": data for size, data in zip(sizes, packages)})
+    phone.files["arms-tui/../../evil.deb"] = b"evil"
+    (tmp_path / "fetched").mkdir()
+    _mtp.fetch_files(found, "arms-tui*.deb", tmp_path / "fetched")
+    fetched = [tmp_path / "fetched" / f"arms-tui-{n}.deb" for n in range(1, 6)]
+    assert sorted((tmp_path / "fetched").iterdir()) == fetched
+    assert [path.read_bytes() for path in fetched] == [*packages, b"evil"]
+
     phone.full = True
     with pytest.raises(_mtp.MtpError, match="full"):
         _mtp.send_file(found, path)
@@ -2812,6 +2836,26 @@ def test_save_to_phone_from_dialogs(monkeypatch, tmp_path):
             name, data = list(phone.files.items())[-1]
             assert name.endswith(".db") and data.startswith(b"SQLite format 3")
             assert "usb-mount" not in (tmp_path / "log").read_text()
+
+            # A new version of ARMS can come from a phone too.
+            await _press(app, pilot, "back")
+            for button_id in ("system", "updates"):
+                await _press(app, pilot, button_id)
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+            for button in app.screen.query(Button):
+                if button.display:
+                    assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+            app.screen.query_one("#source", Select).value = "1-2:1.0"
+            (tmp_path / "update.log").write_text("ARMS-UPDATE: done\n")
+            await _press(app, pilot, "install")
+            for _ in range(100):
+                if "update-arms" in (tmp_path / "log").read_text():
+                    break
+                await asyncio.sleep(0.05)
+            assert (tmp_path / "log").read_text().splitlines()[-1].endswith("update-arms 1-2:1.0")
+            (tmp_path / "unit").write_text("inactive")
+            await app.workers.wait_for_complete()
             assert "phone-access" in (tmp_path / "log").read_text()
 
     with _redirected_banner_path(), _fake_cups(tmp_path), _fake_system(tmp_path, monkeypatch):

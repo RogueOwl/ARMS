@@ -106,10 +106,11 @@ address, clock, disk space and versions, and has:
 - **Updates** (administrators only) installs one of:
   - *Linux updates*, from the internet. Not on Arch, where a new Python version
     can stop ARMS until its package is rebuilt; update that from a Linux login.
-  - *A new ARMS version*, from a USB drive. Copy the new package (`.deb`, `.rpm`
-    or `.pkg.tar.zst`) to the top folder of a FAT32 or exFAT drive first. ARMS
-    backs up its database, checks that the package is newer and runs on this
-    computer, and restarts the computer afterwards.
+  - *A new ARMS version*, from a USB drive or an Android phone. First copy the
+    new package (`.deb`, `.rpm` or `.pkg.tar.zst`) to the top folder of a FAT32
+    or exFAT drive, or download it on the phone, so that it's in the Download
+    folder. ARMS backs up its database, checks that the package is newer and
+    runs on this computer, and restarts the computer afterwards.
 
   Only use packages from a source you trust: they get full control of the
   computer, and ARMS can't tell who made them.
@@ -149,7 +150,7 @@ OS Lite with ARMS and CUPS added, for any Pi with a 64-bit processor (Pi 3, 4,
   `ARMS_PI_KEYBOARD` (default: `us`).
 - **Data and updates:** the database is in `/opt/arms`.
   Writing a new image to the card erases it. To update ARMS, use **System >
-  Updates** with the new arm64 `.deb` on a USB drive instead.
+  Updates** with the new arm64 `.deb` on a USB drive or phone instead.
 
 To try the image without a Pi, run `./scripts/test-pi-image.sh`. It boots a
 copy in QEMU and prints how to log in; it needs `qemu-system-aarch64` and

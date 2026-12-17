@@ -1,8 +1,10 @@
-"""Copies a file to an Android phone or tablet connected by USB.
+"""Copies files to and from an Android phone or tablet connected by USB.
 
 Phones don't act as a drive. They use MTP: numbered requests and replies over
-two USB endpoints. This is only the small part of it needed to send a file,
-over Linux's usbfs, so it needs no extra package. Everything here blocks.
+two USB endpoints. This is only the small part of it needed here, over
+Linux's usbfs, so it needs no extra package. Everything here blocks.
+
+arms-dedicated runs this module as root to fetch a new ARMS package, see main().
 """
 
 from __future__ import annotations
@@ -10,8 +12,11 @@ from __future__ import annotations
 import ctypes
 import errno
 import fcntl
+import fnmatch
 import os
 import struct
+import sys
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,10 +25,11 @@ USB_DEVICES = Path("/sys/bus/usb/devices")
 _COMMAND, _DATA, _RESPONSE = 1, 2, 3  # container types
 _OPEN_SESSION, _CLOSE_SESSION = 0x1002, 0x1003
 _GET_STORAGE_IDS, _GET_OBJECT_HANDLES, _GET_OBJECT_INFO = 0x1004, 0x1007, 0x1008
-_SEND_OBJECT_INFO, _SEND_OBJECT = 0x100C, 0x100D
+_GET_OBJECT, _SEND_OBJECT_INFO, _SEND_OBJECT = 0x1009, 0x100C, 0x100D
 _OK, _SESSION_ALREADY_OPEN = 0x2001, 0x201E
 _UNDEFINED, _FOLDER = 0x3000, 0x3001  # object formats
 _ROOT = 0xFFFFFFFF
+_MAX_FETCH = 200_000_000  # bytes; packages are a few million
 _CHUNK = 16384  # the most that usbfs takes everywhere; a multiple of any packet size
 
 _MESSAGES = {
@@ -76,10 +82,21 @@ def phones() -> list[Phone]:
 def send_file(phone: Phone, path: Path) -> None:
     """Copy a file into the phone's Download folder. Some phones replace a file
     that has the same name, so give it one that won't be there yet."""
+    _use(phone, lambda connection: connection.send_file(path))
+
+
+def fetch_files(phone: Phone, pattern: str, folder: Path) -> None:
+    """Copy the files in the phone's Download folder whose names match pattern,
+    such as arms-tui*.deb. They're numbered instead of keeping those names,
+    which could be anything."""
+    _use(phone, lambda connection: connection.fetch_files(pattern, folder))
+
+
+def _use(phone: Phone, action: Callable[[_Connection], None]) -> None:
     try:
         connection = _Connection(phone)
         try:
-            connection.send_file(path)
+            action(connection)
         finally:
             connection.close()
     except OSError as exc:
@@ -147,13 +164,16 @@ class _Connection:
         finally:
             os.close(self._fd)
 
-    def send_file(self, path: Path) -> None:
+    def _storage(self) -> int:
         storages = self._numbers(_GET_STORAGE_IDS)
         # A slot without a card in it has 0 in the lower half.
         storages = [storage for storage in storages if storage & 0xFFFF]
         if not storages:
             raise MtpError("Unlock the phone, choose File transfer in its USB notification, and try again.")
-        storage = storages[0]  # the built-in one comes before any SD card
+        return storages[0]  # the built-in one comes before any SD card
+
+    def send_file(self, path: Path) -> None:
+        storage = self._storage()
         parent = self._download_folder(storage)
         size = path.stat().st_size
         info = struct.pack(
@@ -166,12 +186,28 @@ class _Connection:
             self._request(_SEND_OBJECT, data=file, size=size)
 
     def _download_folder(self, storage: int) -> int:
-        for handle in self._numbers(_GET_OBJECT_HANDLES, storage, 0, _ROOT):
-            info = self._request(_GET_OBJECT_INFO, handle)
-            name = info[53 : 53 + info[52] * 2].decode("utf-16-le", "replace").rstrip("\0")
-            if struct.unpack_from("<H", info, 4)[0] == _FOLDER and name.lower() == "download":
+        for handle, format, _, name in self._list(storage, _ROOT):
+            if format == _FOLDER and name.lower() == "download":
                 return handle
         return _ROOT
+
+    def _list(self, storage: int, parent: int) -> Iterator[tuple[int, int, int, str]]:
+        """(handle, format, size, name) of everything in a folder."""
+        for handle in self._numbers(_GET_OBJECT_HANDLES, storage, 0, parent):
+            info = self._request(_GET_OBJECT_INFO, handle)
+            format, _, size = struct.unpack_from("<HHI", info, 4)
+            yield handle, format, size, info[53 : 53 + info[52] * 2].decode("utf-16-le", "replace").rstrip("\0")
+
+    def fetch_files(self, pattern: str, folder: Path) -> None:
+        storage = self._storage()
+        number = 0
+        for handle, format, size, name in self._list(storage, self._download_folder(storage)):
+            if format != _FOLDER and size <= _MAX_FETCH and fnmatch.fnmatchcase(name, pattern):
+                number += 1
+                data = self._request(_GET_OBJECT, handle)
+                if len(data) != size:
+                    raise OSError(errno.EIO, "")  # cut off
+                (folder / pattern.replace("*", f"-{number}")).write_bytes(data)
 
     def _numbers(self, *request: int) -> list[int]:
         data = self._request(*request)
@@ -219,16 +255,16 @@ class _Connection:
             self._bulk(self._out, b"")
 
     def _read_container(self) -> tuple[int, int, int, bytes]:
-        block = b""
+        block = bytearray()
         while not block:  # an empty packet may end the previous one
-            block = self._bulk(self._in)
+            block = bytearray(self._bulk(self._in))
         length, kind, code, transaction = struct.unpack_from("<IHHI", block)
         while len(block) < length:
             part = self._bulk(self._in)
             if not part:
                 break
             block += part
-        return kind, code, transaction, block[12:length]
+        return kind, code, transaction, bytes(block[12:length])
 
     def _bulk(self, endpoint: int, block: bytes | None = None) -> bytes:
         """Write a block of up to _CHUNK bytes, or read one if it's None."""
@@ -238,3 +274,20 @@ class _Connection:
         transfer = _BulkTransfer(endpoint, length, 30_000, ctypes.addressof(buffer))
         done = fcntl.ioctl(self._fd, _BULK, transfer)
         return buffer.raw[:done]
+
+
+def main() -> None:
+    """python -m arms.mtp INTERFACE PATTERN FOLDER, for arms-dedicated."""
+    interface, pattern, folder = sys.argv[1:]
+    for phone in phones():
+        if phone.interface == interface:
+            try:
+                fetch_files(phone, pattern, Path(folder))
+            except MtpError as exc:
+                sys.exit(f"error: {exc}")
+            return
+    sys.exit("error: The phone isn't connected any more. Choose Look Again.")
+
+
+if __name__ == "__main__":
+    main()

@@ -463,13 +463,13 @@ def start_linux_update() -> None:
 
 
 def start_arms_update(db_path: Path, drive: UsbDrive) -> None:
-    """Install the ARMS package on a USB drive. Returns once it has started."""
+    """Install the ARMS package on a USB drive or phone. Returns once it has started."""
     # The new version may change the database when it first starts.
     try:
         backup.manual_backup(db_path, backup.backup_dir(db_path))
     except backup.BackupError as exc:
         raise CommandError(str(exc)) from None
-    _as_root("update-arms", drive.name, timeout=120)
+    _as_root("update-arms", drive.name, timeout=300)  # phones list their files slowly
 
 
 def update_progress() -> tuple[str, str]:

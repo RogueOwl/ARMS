@@ -653,9 +653,20 @@ is_newer() {
     [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
 }
 
-# Installs the newest ARMS package on a USB drive, if it's newer than this one.
+# Copies the packages in a phone's Download folder. Done here, as root, rather
+# than by ARMS, so that installing something always takes a connected phone.
+fetch_from_phone() {
+    case "$1" in *[!0-9.:-]*) die "no such phone" ;; esac
+    python=/usr/lib/arms-tui/venv/bin/python
+    [ -x "$python" ] || python=python3    # the AUR package
+    mkdir "$3"
+    "$python" -I -m arms.mtp "$1" "$2" "$3"
+}
+
+# Installs the newest ARMS package on a USB drive, or in the Download folder of
+# a phone (given as its USB interface, such as 1-2:1.0), if it's newer than this one.
 # That trusts whoever is logged in to ARMS as an administrator and can plug in
-# a drive: a package can do anything as root.
+# a drive or phone: a package can do anything as root.
 update_arms() {
     need_root update-arms
     [ $# -eq 1 ] || exit 2
@@ -675,9 +686,12 @@ update_arms() {
     work="$STATE/update"
     rm -rf "$work"
     mkdir -p -m 700 "$work"
-    usb_mount "$1"
+    case "$1" in
+        *:*) from="$work/phone" where=phone; fetch_from_phone "$1" "$pattern" "$from" || exit 1 ;;
+        *) from="$USB" where=drive; usb_mount "$1" ;;
+    esac
     best= newest="$current" found=
-    for file in "$USB"/$pattern; do
+    for file in "$from"/$pattern; do
         [ -f "$file" ] || continue
         read -r name version package_arch <<EOF || continue
 $(describe_package "$file")
@@ -691,10 +705,10 @@ EOF
     copied=
     # Copied first, so that the drive can't change or go away during the update.
     if [ -n "$best" ] && cp "$best" "$work/arms-tui.${pattern##*\*.}"; then copied=1; fi
-    usb_unmount
-    [ -n "$found" ] || die "there's no ARMS package for this computer on the drive ($pattern, for $arch)"
-    [ -n "$best" ] || die "the drive has no newer version than the installed one, $current"
-    [ -n "$copied" ] || die "the package could not be copied from the drive"
+    if [ "$where" = phone ]; then rm -rf "$from"; else usb_unmount; fi
+    [ -n "$found" ] || die "there's no ARMS package for this computer on the $where ($pattern, for $arch)"
+    [ -n "$best" ] || die "the $where has no newer version than the installed one, $current"
+    [ -n "$copied" ] || die "the package could not be copied from the $where"
     start_update "$work/arms-tui.${pattern##*\*.}"
 }
 

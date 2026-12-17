@@ -326,7 +326,7 @@ class UsbPdfModal(_UsbSaveModal):
 
 class UpdateModal(_SystemActions, ModalScreen[None]):
     """Installs Linux updates from the internet, or a new ARMS from a USB
-    drive. Can't be closed while that runs, or after ARMS was replaced: this
+    drive or phone. Can't be closed while that runs, or after ARMS was replaced: this
     one would then load parts of the new version as screens are opened."""
 
     def __init__(self) -> None:
@@ -337,7 +337,8 @@ class UpdateModal(_SystemActions, ModalScreen[None]):
         with VerticalScroll(classes="form-box"):
             yield Static(
                 "Linux updates come from the internet. To update ARMS, copy its new package to a "
-                "USB drive, plug it in and choose Look Again.",
+                "USB drive, or download it on an Android phone. Plug it in and choose Look Again. "
+                "A phone must be unlocked and set to File transfer in its USB notification.",
                 id="update_text",
                 classes="stats",
                 markup=False,
@@ -355,7 +356,7 @@ class UpdateModal(_SystemActions, ModalScreen[None]):
         self.run_worker(self._load())
 
     async def _load(self) -> None:
-        worked, result = await self._perform("", lambda: (system.is_updating(), system.usb_drives()))
+        worked, result = await self._perform("", lambda: (system.is_updating(), system.usb_drives_and_phones()))
         if not worked:
             return
         updating, drives = result
@@ -386,7 +387,7 @@ class UpdateModal(_SystemActions, ModalScreen[None]):
             worked, _ = await self._perform("Starting...", system.start_linux_update)
         else:
             worked, _ = await self._perform(
-                "Copying the package. Don't unplug the drive yet...",
+                "Copying the package. Don't unplug it yet...",
                 system.start_arms_update, self.app.db_path, self._drives[source],
             )  # fmt: skip
         if worked:
