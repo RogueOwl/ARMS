@@ -32,7 +32,7 @@ class PrintModal(ModalScreen[bool]):
     heading = ""
     job_title = ""  # what the print queue shows
     short_name = ""  # for messages and the suggested file name
-    one_sided = False
+    sides = ""  # CUPS sides= value, blank for the printer's default
 
     def build_pdf(self) -> bytes:
         raise NotImplementedError
@@ -96,7 +96,7 @@ class PrintModal(ModalScreen[bool]):
     async def _print(self, printer: str) -> None:
         data = self.build_pdf()
         try:
-            await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, self.one_sided)
+            await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, self.sides)
         except printing.PrintError as exc:
             self.query_one("#print_error", Label).update(str(exc))
             self._set_busy(False)

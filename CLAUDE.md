@@ -69,9 +69,9 @@ Separately: two `pilot.click(selector)` calls on the *exact same screen position
 
 A third one, hit while building Maintenance's multi-select: `DataTable`'s own `RowHighlighted` message is posted *asynchronously* (queued on the message pump), not synchronously when the cursor moves. A guard flag set to `True` right before calling e.g. `table.action_cursor_down()` and reset to `False` in a `finally` right after does **not** reliably cover the resulting `RowHighlighted` handler call — the handler can run on a later event-loop turn, after the flag's already back to `False`. Don't try to distinguish "did I cause this cursor move, or did something else" by guarding around a synchronous call and reacting to an async message later; see "Batch multi-select" below for how this was actually solved (do the extra logic directly inside the action method that moves the cursor, synchronously, and skip listening to `RowHighlighted` for this entirely).
 
-## Batch multi-select (Maintenance, Sign In, DA 2062s)
+## Batch multi-select (Maintenance, Sign In, DA 2062s, DA 3749s)
 
-Tables that act on several rows at once are `CheckableDataTable` (`arms/selectable.py`, subclassing `SortableDataTable`): both `MaintenanceScreen` tables, `SignInScreen`'s `signouts_table`, and both `HandReceiptsScreen` tables. Space, Enter or a click ticks a row, Shift+Up/Down/PageUp/PageDown tick a range (moving back shrinks it, without touching earlier ticks), and Ctrl+A ticks every row the filter shows.
+Tables that act on several rows at once are `CheckableDataTable` (`arms/selectable.py`, subclassing `SortableDataTable`): both `MaintenanceScreen` tables, `SignInScreen`'s `signouts_table`, both `HandReceiptsScreen` tables, and `WeaponCardsScreen`'s. Space, Enter or a click ticks a row, Shift+Up/Down/PageUp/PageDown tick a range (moving back shrinks it, without touching earlier ticks), and Ctrl+A ticks every row the filter shows.
 
 - `checked` holds row *keys*, so ticks survive moving, sorting, filtering and reloading (`load_rows` drops keys that are gone). The table draws its own `"*"` markers in column 0, so each row's first cell must be `""` (the "Sel" column).
 - `checked` includes rows a filter is hiding. `CheckedChanged` is posted on every change, and screens use it to show how many rows the action will affect (`show_count()`: `"Sign In (3)"`).
@@ -103,7 +103,7 @@ Like a sort, a filter rebuild moves rows to new positions. So `SignOutScreen` re
 
 ## Printing the MAL
 
-`MALScreen`'s "Print / PDF..." opens `PrintMALModal`, a subclass of `PrintModal` (`arms/screens/print_modal.py`, shared with hand receipts: set the class attributes and define `build_pdf()`), which either pipes the PDF to a printer or saves it. On dedicated systems it can also save to a USB drive (`UsbPdfModal` in `screens/system.py`, which shares `_UsbSaveModal` with the USB backup). It always covers every weapon, ignoring the screen's filter and sort. It uses three modules:
+`MALScreen`'s "Print / PDF..." opens `PrintMALModal`, a subclass of `PrintModal` (`arms/screens/print_modal.py`, shared with hand receipts and weapons cards: set the class attributes, including `sides` for a CUPS `sides=` value, and define `build_pdf()`), which either pipes the PDF to a printer or saves it. On dedicated systems it can also save to a USB drive (`UsbPdfModal` in `screens/system.py`, which shares `_UsbSaveModal` with the USB backup). It always covers every weapon, ignoring the screen's filter and sort. It uses three modules:
 - `arms/mal_report.py`: `mal_groups(conn)` does the grouping and ordering, `build_mal_pdf(conn)` the page layout. Weapons are grouped by nomenclature (ignoring case/spacing, so there's no nomenclature column), and both groups and stock numbers use a natural sort (`R2` before `R10`, `M4` before `M17`), unlike the plain text `ORDER BY` in `db.py`. A weapon with several optics gets one line per optic. Long values wrap and are never truncated, since this is an accountability document.
 - `arms/pdf.py`: a small hand-written, stdlib-only PDF writer (same no-new-dependency reasoning as `auth.py`). It uses the built-in Helvetica fonts, so only Windows-1252 characters can be drawn; anything else loses its accent or prints as `?`.
 - `arms/printing.py`: wraps CUPS's command-line tools (also used by the Printers screen, below). These block, so the modal calls them through `asyncio.to_thread`, and the PDF is built on the main thread first because the sqlite connection can't cross threads. CUPS is an optional dependency in every package (`Recommends`/`optdepends`); without it only Save PDF works.
@@ -121,6 +121,16 @@ The official PDF is XFA-only and encrypted: its one real page just says to insta
 - The form's "Material Number" is the NSN, *not* ARMS's `stock_number`, which goes in the weapon's description. NSNs are kept per weapon/optic type in `material_numbers`, keyed by `db.item_type_key()` (ignores case and spacing).
 - Jobs are sent with `sides=one-sided`, so a duplex printer can't put one weapon's form on the back of another's. Each form is numbered "Page 1 of N" on its own.
 - An item too long for its row continues in the next. Nothing is cut off, as with the printed MAL.
+
+## Weapons cards (DA Form 3749)
+
+`WeaponCardsScreen` (`arms/screens/weapon_cards.py`, "DA 3749s" on the Dashboard) prints one card per ticked weapon. `arms/da3749.py` gathers them (`weapon_cards()`) and draws them (`build_pdf()`). By request: box 1 is one value for the whole arms room (`weapon_card_unit` in `settings`), box 2 (receipt no.) is the `stock_number`, box 3 is the NSN from `material_numbers` (the same `MaterialNumbersModal` as the DA 2062), box 6 is always "Arms Room", box 7 is the MAL assignee's `full_name` without rank or section (grade has its own box, which is written in), or blank if there is none. Boxes 8 and 9 and the issuing official's signature are always left blank.
+
+Unlike the DA 2062, this PDF has a real page, four cards with each front beside its reverse to cut out and fold. Its lines and text positions were read from that page's content stream (decrypted with an empty password), the fields from its XFA template, and checked by overlaying a rendering of `build_pdf()` on one of the official file. Do the same if a new edition comes out.
+
+- Single-sided reproduces the official page and is sent with `sides=one-sided`, since anything on the back would end up inside a folded card.
+- Double-sided (`#double_sided`, remembered as `weapon_card_double_sided`) puts eight fronts on one page and their reverses on the next, sent with `sides=two-sided-long-edge`. Flipping on the long edge mirrors x, so a reverse's left edge goes at `PAGE_WIDTH` minus its front's right edge. The two columns are centred on the page for that reason. `test_weapon_cards` checks it.
+- `pdf.py` only knows regular Helvetica widths. "of this unit/organization." is squeezed to 95% (`scale=`, PDF `Tz`) to match the official form.
 
 ## Printers screen
 

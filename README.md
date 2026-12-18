@@ -98,7 +98,7 @@ address, clock, disk space and versions, and has:
   computer normally corrects its clock by itself.
 - **Back Up to USB**: copies the database to a FAT32 or exFAT drive, and says
   when it's safe to unplug. It's on the Backups screen too.
-  **To USB...** in the print dialogs (MAL and DA 2062s) saves the PDF to a drive
+  **To USB...** in the print dialogs (MAL, DA 2062s and DA 3749s) saves the PDF to a drive
   the same way.
   Both can also save to an **Android phone** or tablet connected by USB: unlock
   it, tap its USB notification, choose *File transfer*, then choose **Look
@@ -332,6 +332,16 @@ all see the same records, once they're in the `arms` group (see "Data").
   CIIC and columns A-F are always left blank. **Material Numbers...** optionally sets the NSN for each
   type of weapon and optic. ARMS draws the DEC 2023 edition of the form
   itself, because the Army's PDF only opens in Adobe Reader.
+- **DA 3749s** - prints weapons cards (DA Form 3749, Equipment Receipt), one
+  per ticked weapon. Box 1 is set once for the arms room and remembered, box 2
+  is the stock number, box 3 the material number set with **Material
+  Numbers...**, then the serial and nomenclature. Box 6 says Arms Room, and box 7
+  is the name of the person the weapon is assigned to on the MAL, or blank to
+  write in. Signature and grade are always left blank. Single-sided, four cards
+  fit on a sheet, each front beside its reverse to fold, as on the official
+  form. With **Double-sided** on, a sheet holds eight: the fronts on one side and
+  the reverses behind them on the other. It needs a printer that prints on both
+  sides; a saved PDF must be printed double-sided, flipping on the long edge.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the
   network, or takes an IP address. Most network printers need no driver; for
@@ -359,6 +369,7 @@ The codebase is organized as:
 - `arms/branding.py` - the login/bootstrap ASCII art banner
 - `arms/backup.py` - automatic and manual database backups
 - `arms/da2062.py` - the DA Form 2062 hand receipt
+- `arms/da3749.py` - the DA Form 3749 weapons card
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
 - `arms/printing.py` - printing and printer setup through CUPS

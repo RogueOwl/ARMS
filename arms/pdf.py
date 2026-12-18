@@ -94,11 +94,14 @@ class PDF:
 
     def text(
         self, x: float, y: float, text: str, size: float, bold: bool = False,
-        italic: bool = False, page: int = -1,
+        italic: bool = False, page: int = -1, scale: float = 100,
     ) -> None:  # fmt: skip
+        """scale: horizontal scaling, in percent."""
         font = f"F{1 + bold + 2 * italic}"
-        self._pages[page] += b"BT /%s %.2f Tf %.2f %.2f Td %s Tj ET\n" % (
-            font.encode(), size, x, y, self._string(text),
+        # Tz outlasts ET, so it's put back for the next text.
+        squeeze = (b"%.1f Tz " % scale, b" 100 Tz") if scale != 100 else (b"", b"")
+        self._pages[page] += b"BT /%s %.2f Tf %s%.2f %.2f Td %s Tj%s ET\n" % (
+            font.encode(), size, squeeze[0], x, y, self._string(text), squeeze[1],
         )  # fmt: skip
 
     def line(self, x1: float, y1: float, x2: float, y2: float, width: float = 0.5) -> None:

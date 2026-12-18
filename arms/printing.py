@@ -97,9 +97,11 @@ def list_printers() -> tuple[list[str], str | None]:
     return printers, name if name in printers else None
 
 
-def print_pdf(data: bytes, printer: str, title: str, one_sided: bool = False) -> None:
-    """Queue a PDF on a printer. Raises PrintError if CUPS won't take it."""
-    options = ["-o", "sides=one-sided"] if one_sided else []
+def print_pdf(data: bytes, printer: str, title: str, sides: str = "") -> None:
+    """Queue a PDF on a printer. Raises PrintError if CUPS won't take it.
+    sides is a CUPS sides= value, such as one-sided; blank is the printer's
+    default."""
+    options = ["-o", f"sides={sides}"] if sides else []
     _run_checked(["lp", "-d", printer, "-t", title, *options], stdin=data)
 
 

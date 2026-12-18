@@ -30,7 +30,7 @@ _FILL_TO_SETTING = "hand_receipt_fill_to"  # "off", or anything else (so also un
 class PrintHandReceiptsModal(PrintModal):
     job_title = da2062.TITLE
     short_name = "DA2062"
-    one_sided = True  # or one weapon's form could end up on the back of another's
+    sides = "one-sided"  # or one weapon's form could end up on the back of another's
 
     def __init__(self, receipts: list[da2062.Receipt], issued_from: str) -> None:
         super().__init__()
@@ -114,7 +114,7 @@ class MaterialNumbersModal(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="form-box tight"):
             yield Static(
-                "Material number (NSN) for each type of weapon and optic, for the DA 2062.",
+                "Material number (NSN) for each type of weapon and optic, for DA 2062s and 3749s.",
                 classes="stats",
             )
             yield Select([], id="item_type", prompt="Select a weapon or optic type")

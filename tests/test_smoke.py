@@ -1445,11 +1445,15 @@ async def _run_dashboard_arrow_key_navigation():
             expected = [
                 ("right", "signout"),
                 ("down", "mal"),
-                ("down", "branding"),
+                ("down", "armorers"),
                 ("down", "logout"),     # short last row: lands on its last button
                 ("down", "logout"),     # already on last row: no-op
                 ("left", "backups"),
-                ("up", "hand_receipts"),
+                ("up", "weapon_cards"),
+                ("right", "armorers"),
+                ("up", "mal"),
+                ("right", "personnel"),
+                ("right", "hand_receipts"),
                 ("up", "maintenance"),
                 ("up", "maintenance"),  # top row: no-op
                 ("left", "signin"),
@@ -2261,6 +2265,107 @@ def test_hand_receipt_fits_everything():
     assert all(word.encode() in data for word in words)
     assert data.count(b"(EA)") == 21, "a continued item should still count once"
     assert b"(Page 2 of 2)" in data
+
+
+def test_weapon_cards():
+    with _redirected_banner_path(), tempfile.TemporaryDirectory() as cups:
+        with _fake_cups(Path(cups)):
+            asyncio.run(_run_weapon_cards(Path(cups)))
+
+
+async def _run_weapon_cards(cups: Path):
+    """DA 3749s, one per ticked weapon: four a page single-sided, or eight a
+    sheet with the reverses on the back, on an 80x24 terminal."""
+    import re
+
+    from textual.widgets import Switch
+
+    from arms import da3749
+
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+        conn = app.conn
+
+        async def save(name):
+            await _press(app, pilot, "print_cards")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            for button in app.screen.query(Button):
+                assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+            app.screen.query_one("#pdf_path", Input).value = str(Path(tmp) / name)
+            await _press(app, pilot, "save_pdf")
+            return (Path(tmp) / f"{name}.pdf").read_bytes()
+
+        async def print_args():
+            await _press(app, pilot, "print_cards")
+            await app.workers.wait_for_complete()
+            await _press(app, pilot, "print")
+            for _ in range(100):
+                if app.screen is screen:
+                    break
+                await asyncio.sleep(0.05)
+            return (cups / "args").read_text()
+
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(conn, _add_user(conn)))
+            for n in (10, 2, 3, 4, 5, 6, 7, 8, 9):
+                _db.create_weapon(conn, f"R{n}", f"SN-{n}", "M4 Carbine")
+            person = _db.create_personnel(conn, "Smith", "SGT", "HQ")
+            _db.assign_personnel(conn, _db.get_weapon_by_serial(conn, "SN-2")["id"], person)
+            _db.set_material_number(conn, "m4  carbine", "1005-01-231-0973")
+            await pilot.pause()
+
+            await _press(app, pilot, "weapon_cards")
+            screen = app.screen
+            table = screen.query_one("#card_weapons", DataTable)
+            await _press(app, pilot, "print_cards")
+            assert "at least one weapon" in str(screen.query_one("#error", Label).render())
+            assert app.focused is table
+            table.set_filter("smith")
+            assert [table.get_row_at(i)[1] for i in range(table.row_count)] == ["R2"]
+            await pilot.press("space")
+            table.set_filter("")
+            screen.query_one("#unit", Input).value = "HHC 1-22 IN"
+
+            data = await save("one")
+            assert data.count(b"/Type /Page ") == 1
+            for text in (b"(HHC 1-22 IN)", b"(R2)", b"(1005-01-231-0973)", b"(SN-2)", b"(M4 Carbine)",
+                         b"(Arms Room)", b"(Smith)"):  # fmt: skip
+                assert text in data, text
+            assert b"SGT Smith" not in data, "grade is written in"
+            assert await print_args() == "-d Arms_Room -t DA Form 3749 -o sides=one-sided\n"
+
+            # Every weapon, in stock number order; only R2 is assigned.
+            await _press(app, pilot, "select_all")
+            assert "Selected: 9 (3 sheets)" in str(screen.query_one("#summary", Static).render())
+            data = await save("single")
+            assert data.count(b"/Type /Page ") == 3
+            assert data.count(b"(Smith)") == 1 and data.count(b"(INSTRUCTIONS)") == 9
+            assert re.findall(rb"\((R\d+)\)", data) == [f"R{n}".encode() for n in range(2, 11)]
+
+            screen.query_one("#double_sided", Switch).focus()
+            await pilot.press("space")
+            assert "(2 sheets)" in str(screen.query_one("#summary", Static).render())
+            data = await save("double")
+            assert data.count(b"/Type /Page ") == 4, "two sheets, each front and back"
+            assert data.count(b"(INSTRUCTIONS)") == 9
+            assert await print_args() == "-d Arms_Room -t DA Form 3749 -o sides=two-sided-long-edge\n"
+
+            # The unit and the switch are remembered.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "weapon_cards")
+            assert app.screen.query_one("#unit", Input).value == "HHC 1-22 IN"
+            assert app.screen.query_one("#double_sided", Switch).value is True
+
+    # Double-sided, a reverse is behind its own front: card 9 is alone at the
+    # left of the second sheet, so its reverse is at the right of the back.
+    cards = [da3749.Card("", f"R{n}", "", "", "") for n in range(9)]
+    pages = da3749.build_pdf(cards, double_sided=True).split(b"/Type /Page ")
+    fronts = re.findall(rb"([\d.]+) [\d.]+ Td \(R8\)", pages[3])
+    backs = re.findall(rb"([\d.]+) [\d.]+ Td \(INSTRUCTIONS\)", pages[4])
+    assert len(fronts) == len(backs) == 1
+    front_left, reverse_left = float(fronts[0]) - 178.795, float(backs[0]) - 92.25
+    assert abs((612 - reverse_left) - (front_left + da3749._FRAME_WIDTH)) < 0.01
 
 
 def test_signouts_record_optics():
