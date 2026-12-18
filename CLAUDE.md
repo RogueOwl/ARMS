@@ -103,12 +103,12 @@ Like a sort, a filter rebuild moves rows to new positions. So `SignOutScreen` re
 
 ## Printing the MAL
 
-`MALScreen`'s "Print / PDF..." opens `PrintMALModal`, a subclass of `PrintModal` (`arms/screens/print_modal.py`, shared with hand receipts and weapons cards: set the class attributes, including `sides` for a CUPS `sides=` value, and define `build_pdf()`), which either pipes the PDF to a printer or saves it. On dedicated systems it can also save to a USB drive (`UsbPdfModal` in `screens/system.py`, which shares `_UsbSaveModal` with the USB backup). It always covers every weapon, ignoring the screen's filter and sort. It uses three modules:
+`MALScreen`'s "Print / PDF..." opens `PrintMALModal`, a subclass of `PrintModal` (`arms/screens/print_modal.py`, shared with hand receipts and weapons cards: set the class attributes, including `sides` for a CUPS `sides=` value or `double_sided_setting` to offer a remembered Double-sided switch instead, and define `build_pdf()`), which either pipes the PDF to a printer or saves it. On dedicated systems it can also save to a USB drive (`UsbPdfModal` in `screens/system.py`, which shares `_UsbSaveModal` with the USB backup). It always covers every weapon, ignoring the screen's filter and sort. It uses three modules:
 - `arms/mal_report.py`: `mal_groups(conn)` does the grouping and ordering, `build_mal_pdf(conn)` the page layout. Weapons are grouped by nomenclature (ignoring case/spacing, so there's no nomenclature column), and both groups and stock numbers use a natural sort (`R2` before `R10`, `M4` before `M17`), unlike the plain text `ORDER BY` in `db.py`. A weapon with several optics gets one line per optic. Long values wrap and are never truncated, since this is an accountability document.
 - `arms/pdf.py`: a small hand-written, stdlib-only PDF writer (same no-new-dependency reasoning as `auth.py`). It uses the built-in Helvetica fonts, so only Windows-1252 characters can be drawn; anything else loses its accent or prints as `?`.
 - `arms/printing.py`: wraps CUPS's command-line tools (also used by the Printers screen, below). These block, so the modal calls them through `asyncio.to_thread`, and the PDF is built on the main thread first because the sqlite connection can't cross threads. CUPS is an optional dependency in every package (`Recommends`/`optdepends`); without it only Save PDF works.
 
-Saving never overwrites an existing file (`open("xb")`). Any test that prints must use `_fake_cups()` from `tests/test_smoke.py`, so it can't queue a job on a real printer.
+The MAL's dialog has that switch (`mal_double_sided` in `settings`). Off sends `sides=one-sided`, on `two-sided-long-edge`; the PDF is the same either way, since its margins are equal on both sides. Saving never overwrites an existing file (`open("xb")`). Any test that prints must use `_fake_cups()` from `tests/test_smoke.py`, so it can't queue a job on a real printer.
 
 ## Hand receipts (DA Form 2062)
 

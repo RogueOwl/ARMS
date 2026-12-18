@@ -319,7 +319,9 @@ all see the same records, once they're in the `arms` group (see "Data").
   number, with serial, optic type and serial, and assigned person. Direct
   printing uses CUPS (the `lp` command, from `cups-client` on
   Debian/Fedora or `cups` on Arch) and offers whichever printers are set
-  up there; saving a PDF needs nothing extra.
+  up there; saving a PDF needs nothing extra. Its **Double-sided** switch
+  prints on both sides of the paper, on a printer that can; the choice is
+  remembered.
 - **DA 2062s** - prints hand receipts (DA Form 2062) in batches, one per
   weapon. The list shows who each weapon is assigned to on the MAL, and can
   be filtered by name or section. Tick the weapons, set what goes in the FROM box, and add any

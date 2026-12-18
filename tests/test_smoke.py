@@ -1811,8 +1811,29 @@ async def _run_print_mal(cups: Path):
                     break
                 await asyncio.sleep(0.05)
             assert app.screen is mal_screen, "printing should close the dialog"
-            assert (cups / "args").read_text().startswith("-d Arms_Room ")
+            assert (cups / "args").read_text() == "-d Arms_Room -t Master Authorization List -o sides=one-sided\n"
             assert (cups / "job.pdf").read_bytes() == data
+
+            # Double-sided, which the dialog remembers.
+            from textual.widgets import Switch
+
+            await _press(app, pilot, "print_mal")
+            await app.workers.wait_for_complete()
+            switch = app.screen.query_one("#double_sided", Switch)
+            assert switch.value is False
+            switch.focus()
+            await pilot.press("space")
+            await _press(app, pilot, "print")
+            for _ in range(100):
+                if app.screen is mal_screen:
+                    break
+                await asyncio.sleep(0.05)
+            assert (cups / "args").read_text().endswith(" -o sides=two-sided-long-edge\n")
+            assert (cups / "job.pdf").read_bytes() == data, "the PDF is the same either way"
+            await _press(app, pilot, "print_mal")
+            assert app.screen.query_one("#double_sided", Switch).value is True
+            for button in app.screen.query(Button):
+                assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
 
 
 def test_printers_screen():

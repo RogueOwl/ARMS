@@ -68,6 +68,7 @@ class PrintMALModal(PrintModal):
     heading = "Print MAL - all weapons, grouped by name"
     job_title = TITLE
     short_name = "MAL"
+    double_sided_setting = "mal_double_sided"
 
     def build_pdf(self) -> bytes:
         return build_mal_pdf(self.app.conn)

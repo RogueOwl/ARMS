@@ -9,9 +9,10 @@ from pathlib import Path
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, Select, Static
+from textual.widgets import Button, Input, Label, Select, Static, Switch
 
 from arms import db, printing, system
+from arms.toggle import TextSwitch
 
 
 def _default_pdf_path(short_name: str) -> Path:
@@ -33,6 +34,9 @@ class PrintModal(ModalScreen[bool]):
     job_title = ""  # what the print queue shows
     short_name = ""  # for messages and the suggested file name
     sides = ""  # CUPS sides= value, blank for the printer's default
+    # A settings name, to offer a Double-sided switch remembered there
+    # ("on", or anything else for off). It then decides sides instead.
+    double_sided_setting = ""
 
     def build_pdf(self) -> bytes:
         raise NotImplementedError
@@ -41,6 +45,13 @@ class PrintModal(ModalScreen[bool]):
         with VerticalScroll(classes="form-box tight"):
             yield Static(self.heading, classes="stats")
             yield Select([], id="printer", prompt="Looking for printers...", disabled=True)
+            if self.double_sided_setting:
+                with Horizontal(classes="field-row"):
+                    yield Label("Double-sided (needs a duplex printer):")
+                    yield TextSwitch(
+                        db.get_setting(self.app.conn, self.double_sided_setting) == "on",
+                        id="double_sided",
+                    )
             self._suggested_path = str(_default_pdf_path(self.short_name))
             yield Input(value=self._suggested_path, placeholder="PDF file", id="pdf_path")
             # markup=False: shows file paths and messages from the print system.
@@ -85,6 +96,16 @@ class PrintModal(ModalScreen[bool]):
             self._set_busy(True)
             self.run_worker(self._print(select.value))
 
+    def on_switch_changed(self, event: Switch.Changed) -> None:
+        if event.switch.id == "double_sided":
+            db.set_setting(self.app.conn, self.double_sided_setting, "on" if event.value else "off")
+
+    def _sides(self) -> str:
+        if not self.double_sided_setting:
+            return self.sides
+        # Long edge: the back reads the same way up as the front, on portrait pages.
+        return "two-sided-long-edge" if self.query_one("#double_sided", Switch).value else "one-sided"
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if not self.query_one("#save_pdf", Button).disabled:
             self._save_pdf()
@@ -95,8 +116,9 @@ class PrintModal(ModalScreen[bool]):
 
     async def _print(self, printer: str) -> None:
         data = self.build_pdf()
+        sides = self._sides()
         try:
-            await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, self.sides)
+            await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, sides)
         except printing.PrintError as exc:
             self.query_one("#print_error", Label).update(str(exc))
             self._set_busy(False)
