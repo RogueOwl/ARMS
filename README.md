@@ -355,7 +355,9 @@ all see the same records, once they're in the `arms` group (see "Data").
   folder, Backspace goes back up, and Space ticks PDFs, in as many folders as
   you like. **Rename...** and **Delete** work on the highlighted document.
   Documents are kept in `/opt/arms/documents` for every account to print, with
-  the same print dialog as the MAL (remembering **Double-sided**). They aren't
+  the same print dialog as the MAL (remembering **Double-sided**). For a
+  PDF with several pages, **First page only** prints just the first one; a
+  saved PDF still has them all. They aren't
   part of the backups, so keep the originals.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the

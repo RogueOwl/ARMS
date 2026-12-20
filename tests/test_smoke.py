@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 import pytest
-from textual.widgets import Button, DataTable, Input, Label, Select, Static, TextArea
+from textual.widgets import Button, DataTable, Input, Label, Select, Static, Switch, TextArea
 
 from arms import auth as _auth
 from arms import backup as _backup
@@ -3582,10 +3582,49 @@ def test_documents(monkeypatch, tmp_path):
             await press("print_document")
             _buttons_on_screen(app)
             assert app.screen.query_one("#pdf_path", Input).value.endswith(f"SOP-{_db.now_str()}.pdf")
+            assert app.screen.query("#first_page"), "offered when the page count can't be told"
             await press("print")
             assert app.screen is screen
             assert (tmp_path / "cups" / "job.pdf").read_bytes() == _pdf("sop")
             assert "sides=one-sided" in (tmp_path / "cups" / "args").read_text()
+
+            # Only the first page of one with several; a one-page one doesn't offer it.
+            def pdf_with_pages(count):
+                return b"%PDF-1.4\n2 0 obj << /Type /Pages /Count " + str(count).encode() + b" /Kids [] >> endobj\n"
+
+            (source / "Three.pdf").write_bytes(pdf_with_pages(3))
+            (source / "One.pdf").write_bytes(pdf_with_pages(1))
+            await import_file(source / "Three.pdf")
+            await import_file(source / "One.pdf")
+
+            async def print_document(name, first_page=None):
+                table.move_cursor(row=[k.value for k in table.rows].index(name))
+                await press("print_document")
+                _buttons_on_screen(app)
+                if first_page is None:
+                    assert not app.screen.query("#first_page")
+                else:
+                    app.screen.query_one("#first_page", Switch).value = first_page
+                await press("print")
+                assert app.screen is screen
+
+            await print_document("Three.pdf", True)
+            assert "page-ranges=1" in (tmp_path / "cups" / "args").read_text()
+            assert (tmp_path / "cups" / "job.pdf").read_bytes() == pdf_with_pages(3), "CUPS leaves the rest out"
+            await print_document("Three.pdf", False)
+            assert "page-ranges" not in (tmp_path / "cups" / "args").read_text()
+            await print_document("One.pdf")
+            assert "page-ranges" not in (tmp_path / "cups" / "args").read_text()
+            await press("print_document")
+            assert "(3 pages)" not in str(app.screen.query_one(".stats", Static).render())
+            await press("cancel")
+            table.move_cursor(row=[k.value for k in table.rows].index("Three.pdf"))
+            await press("print_document")
+            assert "(3 pages)" in str(app.screen.query_one(".stats", Static).render())
+            await press("cancel")
+            for name in ("Three.pdf", "One.pdf"):
+                (folder / name).unlink()
+            screen._reload()
 
             # Someone else deleted it meanwhile.
             (folder / "SOP.pdf").unlink()
@@ -3640,6 +3679,33 @@ def test_document_names():
     assert documents.safe_name("a\\b\x1b[31m.PDF") == "b-[31m.pdf"
     assert documents.safe_name(".hidden.pdf") == "hidden.pdf"
     assert documents.safe_name("...") == "document.pdf"
+
+
+def test_page_count():
+    import zlib
+
+    from arms import documents, pdf
+
+    made = pdf.PDF("Test")
+    for _ in range(4):
+        made.add_page()
+    assert documents.page_count(made.to_bytes()) == 4
+    # The top of the page tree, not a part of it, a dictionary inside it or bookmarks.
+    tree = (
+        b"%PDF-1.4\n2 0 obj << /Type /Pages /Kids [5 0 R] /Count 3 >> endobj\n"
+        b"5 0 obj << /Count 2 /Parent 2 0 R /Type /Pages /Resources << /Count 99 >> >> endobj\n"
+        b"9 0 obj << /Type /Outlines /Count 7 >> endobj\n"
+    )
+    assert documents.page_count(tree) == 3
+    # Kept in a compressed object stream, as by newer programs.
+    stream = zlib.compress(b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> << /Type /Page /Parent 2 0 R >>")
+    assert documents.page_count(
+        b"%PDF-1.5\n7 0 obj << /Type /ObjStm /N 2 /First 9 /Filter /FlateDecode /Length "
+        + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream\nendobj\n"
+    ) == 2
+    # Encrypted, or not a real PDF: can't be told.
+    assert documents.page_count(b"%PDF-1.5\n7 0 obj << /Type /ObjStm /Length 5 >>\nstream\nxxxxx\nendstream") is None
+    assert documents.page_count(b"%PDF-1.4 /Type /Pages") is None
 
 
 def test_import_documents_from_usb(monkeypatch, tmp_path):

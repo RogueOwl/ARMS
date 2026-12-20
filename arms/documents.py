@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import os
 import re
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +56,91 @@ def safe_name(name: str) -> str:
 def is_pdf(data: bytes) -> bool:
     # Readers allow some junk before the header; so does CUPS.
     return b"%PDF-" in data[:1024]
+
+
+_PAGES = re.compile(rb"/Type\s*/Pages(?![A-Za-z0-9])")
+_OBJECT_STREAM = re.compile(rb"/Type\s*/ObjStm(?![A-Za-z0-9])")
+_COUNT = re.compile(rb"/Count\s+(\d+)")
+_MAX_INFLATED = 50_000_000  # bytes, for one object stream
+
+
+def page_count(data: bytes) -> int | None:
+    """How many pages a PDF has, or None if that can't be told, as in some
+    encrypted ones. It's the /Count of its page tree's top: the largest, as
+    each part of the tree counts the pages below it. Newer PDFs keep the tree
+    in compressed object streams, which are only looked into if needed."""
+    count = _largest_count(data)
+    if count is None:
+        for match in _OBJECT_STREAM.finditer(data):
+            span = _dictionary(data, match.start())
+            stream = span and re.match(rb"\s*stream\r?\n", data[span[1] : span[1] + 20])
+            if not stream:
+                continue
+            start = span[1] + stream.end()
+            try:
+                inflated = zlib.decompressobj().decompress(data[start : data.find(b"endstream", start)], _MAX_INFLATED)
+            except zlib.error:
+                continue  # not compressed with Flate, or encrypted
+            found = _largest_count(inflated)
+            if found is not None:
+                count = max(count or 0, found)
+    return count or None
+
+
+def _largest_count(data: bytes) -> int | None:
+    counts = []
+    for match in _PAGES.finditer(data):
+        span = _dictionary(data, match.start())
+        if span:
+            # /Count of this dictionary itself, not of one inside it.
+            if found := _COUNT.search(_top_level(data[span[0] : span[1]])):
+                counts.append(int(found[1]))
+    return max(counts, default=None)
+
+
+def _dictionary(data: bytes, position: int, reach: int = 65536) -> tuple[int, int] | None:
+    """Where the << >> dictionary around position starts and ends."""
+    depth, index = 0, position
+    low = max(0, position - reach)
+    while True:
+        index = max(data.rfind(b"<<", low, index), data.rfind(b">>", low, index))
+        if index < 0:
+            return None
+        if data[index : index + 2] == b">>":
+            depth += 1
+        elif depth:
+            depth -= 1
+        else:
+            break
+    start, depth, index = index, 0, index
+    high = min(len(data), position + reach)
+    while index < high:
+        if data[index : index + 2] == b"<<":
+            depth += 1
+            index += 2
+        elif data[index : index + 2] == b">>":
+            depth -= 1
+            index += 2
+            if not depth:
+                return start, index
+        else:
+            index += 1
+    return None
+
+
+def _top_level(dictionary: bytes) -> bytes:
+    """A dictionary without the ones inside it."""
+    kept, depth, index = bytearray(), 0, 0
+    while index < len(dictionary):
+        pair = dictionary[index : index + 2]
+        if pair in (b"<<", b">>"):
+            depth += 1 if pair == b"<<" else -1
+            index += 2
+            continue
+        if depth == 1:
+            kept.append(dictionary[index])
+        index += 1
+    return bytes(kept)
 
 
 def import_data(data: bytes, name: str, folder: Path) -> Path:

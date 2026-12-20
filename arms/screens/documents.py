@@ -16,12 +16,13 @@ from textual.app import ComposeResult
 from textual.coordinate import Coordinate
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static, Switch
 
 from arms import documents, system
 from arms.screens.armorers import ConfirmModal
 from arms.screens.print_modal import PrintModal
 from arms.sortable import FilterInput, SortableDataTable
+from arms.toggle import TextSwitch
 
 
 class PrintDocumentModal(PrintModal):
@@ -30,12 +31,28 @@ class PrintDocumentModal(PrintModal):
     def __init__(self, path: Path, data: bytes) -> None:
         super().__init__()
         self.data = data
-        self.heading = f"Print {escape(path.name)}"  # shown as markup
+        # None if it can't be told, as in some encrypted PDFs: then the
+        # switch is offered anyway, in case it has more than one.
+        self.pages = documents.page_count(data)
+        pages = f" ({self.pages} pages)" if self.pages and self.pages > 1 else ""
+        self.heading = f"Print {escape(path.name)}{pages}"  # shown as markup
         self.job_title = path.name
         self.short_name = path.stem
 
     def build_pdf(self) -> bytes:
         return self.data
+
+    def compose_options(self) -> ComposeResult:
+        if self.pages != 1:
+            with Horizontal(classes="field-row"):
+                # CUPS leaves the others out, so a saved PDF still has them all.
+                yield Label("First page only (Save PDF keeps all):")
+                yield TextSwitch(False, id="first_page")
+
+    def page_ranges(self) -> str:
+        if self.pages != 1 and self.query_one("#first_page", Switch).value:
+            return "1"
+        return ""
 
 
 class ImportFileModal(ModalScreen[bool]):

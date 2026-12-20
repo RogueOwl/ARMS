@@ -41,6 +41,14 @@ class PrintModal(ModalScreen[bool]):
     def build_pdf(self) -> bytes:
         raise NotImplementedError
 
+    def compose_options(self) -> ComposeResult:
+        """More fields, below Double-sided."""
+        yield from ()
+
+    def page_ranges(self) -> str:
+        """Which pages to print, such as 1; blank for all of them."""
+        return ""
+
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="form-box tight"):
             yield Static(self.heading, classes="stats")
@@ -52,6 +60,7 @@ class PrintModal(ModalScreen[bool]):
                         db.get_setting(self.app.conn, self.double_sided_setting) == "on",
                         id="double_sided",
                     )
+            yield from self.compose_options()
             self._suggested_path = str(_default_pdf_path(self.short_name))
             yield Input(value=self._suggested_path, placeholder="PDF file", id="pdf_path")
             # markup=False: shows file paths and messages from the print system.
@@ -118,7 +127,7 @@ class PrintModal(ModalScreen[bool]):
         data = self.build_pdf()
         sides = self._sides()
         try:
-            await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, sides)
+            await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, sides, self.page_ranges())
         except printing.PrintError as exc:
             self.query_one("#print_error", Label).update(str(exc))
             self._set_busy(False)
