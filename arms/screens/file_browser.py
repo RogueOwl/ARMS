@@ -189,6 +189,5 @@ class BrowseModal(FolderBrowsing, ModalScreen[bool]):
         except documents.DocumentError as exc:
             self._set_error(str(exc))
             return
-        count = len(imported)
-        self.app.notify(f"Imported {count} PDF{'s' if count != 1 else ''}.")
+        self.app.notify(documents.import_message(imported), markup=False, timeout=10)
         self.dismiss(True)

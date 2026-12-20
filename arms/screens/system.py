@@ -20,7 +20,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, OptionList, Select, Static
 
-from arms import system
+from arms import documents, system
 from arms.screens.armorers import ConfirmModal
 from arms.screens.file_browser import HELP, BrowserTable, FolderBrowsing
 from arms.sortable import SortableDataTable
@@ -480,9 +480,8 @@ class UsbImportModal(FolderBrowsing, _SystemActions, ModalScreen[bool]):
         )
         if worked:
             await self._close()
-            count = len(imported)
             self.app.notify(
-                f"Imported {count} PDF{'s' if count != 1 else ''}. You can unplug it now.", timeout=15
+                f"{documents.import_message(imported)} You can unplug it now.", timeout=15, markup=False
             )
             self.dismiss(True)
 

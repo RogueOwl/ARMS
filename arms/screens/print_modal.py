@@ -37,6 +37,7 @@ class PrintModal(ModalScreen[bool]):
     # A settings name, to offer a Double-sided switch remembered there
     # ("on", or anything else for off). It then decides sides instead.
     double_sided_setting = ""
+    can_print = True  # False keeps Print off, leaving only saving
 
     def build_pdf(self) -> bytes:
         raise NotImplementedError
@@ -87,7 +88,7 @@ class PrintModal(ModalScreen[bool]):
         if default or len(printers) == 1:
             select.value = default or printers[0]
         select.disabled = False
-        self.query_one("#print", Button).disabled = False
+        self.query_one("#print", Button).disabled = not self.can_print
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -96,7 +97,7 @@ class PrintModal(ModalScreen[bool]):
             self._save_pdf()
         elif event.button.id == "usb_pdf":
             self._save_to_usb()
-        elif event.button.id == "print":
+        elif event.button.id == "print" and self.can_print:
             select = self.query_one("#printer", Select)
             if select.is_blank():
                 self.query_one("#print_error", Label).update("Select a printer.")

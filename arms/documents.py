@@ -71,20 +71,63 @@ def page_count(data: bytes) -> int | None:
     in compressed object streams, which are only looked into if needed."""
     count = _largest_count(data)
     if count is None:
-        for match in _OBJECT_STREAM.finditer(data):
-            span = _dictionary(data, match.start())
-            stream = span and re.match(rb"\s*stream\r?\n", data[span[1] : span[1] + 20])
-            if not stream:
-                continue
-            start = span[1] + stream.end()
-            try:
-                inflated = zlib.decompressobj().decompress(data[start : data.find(b"endstream", start)], _MAX_INFLATED)
-            except zlib.error:
-                continue  # not compressed with Flate, or encrypted
+        for inflated in _object_streams(data):
             found = _largest_count(inflated)
             if found is not None:
                 count = max(count or 0, found)
     return count or None
+
+
+_NEEDS_RENDERING = re.compile(rb"/NeedsRendering\s+true")
+
+
+def adobe_only(data: bytes) -> bool:
+    """Whether it's a dynamic XFA form, as many official Army forms are (DA
+    2062, 2404, 3161, ...). Only Adobe Reader can draw those: their one real
+    page just says to install it, and that's what anything else prints. The
+    catalog marks them with /NeedsRendering, which encrypted ones also keep
+    readable unless it's in an object stream."""
+    return bool(_NEEDS_RENDERING.search(data)) or any(
+        _NEEDS_RENDERING.search(inflated) for inflated in _object_streams(data)
+    )
+
+
+def _object_streams(data: bytes):
+    """The contents of the compressed object streams that can be read."""
+    for match in _OBJECT_STREAM.finditer(data):
+        span = _dictionary(data, match.start())
+        stream = span and re.match(rb"\s*stream\r?\n", data[span[1] : span[1] + 20])
+        if not stream:
+            continue
+        start = span[1] + stream.end()
+        try:
+            yield zlib.decompressobj().decompress(data[start : data.find(b"endstream", start)], _MAX_INFLATED)
+        except zlib.error:
+            continue  # not compressed with Flate, or encrypted
+
+
+@dataclass
+class Info:
+    pages: int | None
+    adobe_only: bool
+
+
+_info_cache: dict[tuple[str, int, int], Info] = {}
+
+
+def info(path: Path) -> Info | None:
+    """Pages and adobe_only() of a stored document, or None if it can't be
+    read. Remembered for as long as the file stays the same, as the list
+    shows them for every document."""
+    try:
+        stat = path.stat()
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        if key not in _info_cache:
+            data = path.read_bytes()
+            _info_cache[key] = Info(page_count(data), adobe_only(data))
+    except OSError:
+        return None
+    return _info_cache[key]
 
 
 def _largest_count(data: bytes) -> int | None:
@@ -211,6 +254,21 @@ def import_file(source: Path, folder: Path, name: str | None = None) -> Path:
     except OSError as exc:
         raise DocumentError(f"Could not read {source}: {exc.strerror or exc}") from None
     return import_data(data, name or source.name, folder)
+
+
+def import_message(paths: list[Path]) -> str:
+    """What to tell about an import, warning about forms ARMS can't print."""
+    count = len(paths)
+    message = f"Imported {paths[0].name}." if count == 1 else f"Imported {count} PDFs."
+    adobe = [path.name for path in paths if (found := info(path)) and found.adobe_only]
+    if adobe:
+        names = ", ".join(adobe) if len(adobe) <= 3 else f"{len(adobe)} of them"
+        one = len(adobe) == 1
+        message += (
+            f" {names} only {'opens' if one else 'open'} in Adobe Reader, so ARMS can save "
+            f"{'it' if one else 'them'} but not print {'it' if one else 'them'}."
+        )
+    return message
 
 
 def read(path: Path) -> bytes:

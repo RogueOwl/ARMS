@@ -3626,6 +3626,33 @@ def test_documents(monkeypatch, tmp_path):
                 (folder / name).unlink()
             screen._reload()
 
+            # A form only Adobe Reader can draw: saved, but not printed.
+            adobe_form = (
+                b"%PDF-1.7\n1 0 obj << /Type /Catalog /NeedsRendering true /Pages 2 0 R >> endobj\n"
+                b"2 0 obj << /Type /Pages /Count 1 /Kids [] >> endobj\n"
+            )
+            (source / "DA Form 2062.pdf").write_bytes(adobe_form)
+            await import_file(source / "DA Form 2062.pdf")
+            row = [k.value for k in table.rows].index("DA Form 2062.pdf")
+            assert table.get_row_at(row)[1] == "Adobe only"
+            assert table.get_row_at([k.value for k in table.rows].index("SOP.pdf"))[1] == "?"
+            table.move_cursor(row=row)
+            (tmp_path / "cups" / "args").unlink()
+            await press("print_document")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            _buttons_on_screen(app)
+            assert "only opens in Adobe Reader" in str(app.screen.query_one(".stats", Static).render())
+            assert app.screen.query_one("#print", Button).disabled and not app.screen.query("#first_page")
+            app.screen.query_one("#print", Button).disabled = False  # even if it were pressed
+            await press("print")
+            assert not (tmp_path / "cups" / "args").exists()
+            app.screen.query_one("#pdf_path", Input).value = str(tmp_path / "saved.pdf")
+            await press("save_pdf")
+            assert app.screen is screen and (tmp_path / "saved.pdf").read_bytes() == adobe_form
+            (folder / "DA Form 2062.pdf").unlink()
+            screen._reload()
+
             # Someone else deleted it meanwhile.
             (folder / "SOP.pdf").unlink()
             table.move_cursor(row=[k.value for k in table.rows].index("SOP.pdf"))
@@ -3679,6 +3706,20 @@ def test_document_names():
     assert documents.safe_name("a\\b\x1b[31m.PDF") == "b-[31m.pdf"
     assert documents.safe_name(".hidden.pdf") == "hidden.pdf"
     assert documents.safe_name("...") == "document.pdf"
+
+
+def test_adobe_only_forms(tmp_path):
+    from arms import documents
+
+    assert documents.adobe_only(b"%PDF-1.7 << /Type /Catalog /NeedsRendering true >>")
+    assert not documents.adobe_only(b"%PDF-1.7 << /Type /Catalog /NeedsRendering false >>")
+    assert not documents.adobe_only(_pdf("plain"))
+    (tmp_path / "Form.pdf").write_bytes(b"%PDF-1.7 << /NeedsRendering true >>")
+    (tmp_path / "SOP.pdf").write_bytes(_pdf("sop"))
+    assert documents.import_message([tmp_path / "SOP.pdf"]) == "Imported SOP.pdf."
+    assert documents.import_message([tmp_path / "SOP.pdf", tmp_path / "Form.pdf"]) == (
+        "Imported 2 PDFs. Form.pdf only opens in Adobe Reader, so ARMS can save it but not print it."
+    )
 
 
 def test_page_count():

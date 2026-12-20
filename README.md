@@ -357,7 +357,11 @@ all see the same records, once they're in the `arms` group (see "Data").
   Documents are kept in `/opt/arms/documents` for every account to print, with
   the same print dialog as the MAL (remembering **Double-sided**). For a
   PDF with several pages, **First page only** prints just the first one; a
-  saved PDF still has them all. They aren't
+  saved PDF still has them all. Many official Army forms (DA 2062, 2404, 3161
+  and others) only open in Adobe Reader, and anything else prints just a page
+  saying so. ARMS marks those "Adobe only" and won't print them, but can still
+  save them, to fill in or print to a PDF in Adobe Reader on another computer.
+  ARMS prints DA 2062s and DA 3749s itself, from their own screens. They aren't
   part of the backups, so keep the originals.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the

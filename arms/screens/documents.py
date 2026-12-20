@@ -36,6 +36,14 @@ class PrintDocumentModal(PrintModal):
         self.pages = documents.page_count(data)
         pages = f" ({self.pages} pages)" if self.pages and self.pages > 1 else ""
         self.heading = f"Print {escape(path.name)}{pages}"  # shown as markup
+        self.can_print = not documents.adobe_only(data)
+        if not self.can_print:
+            self.heading = (
+                f"{escape(path.name)} only opens in Adobe Reader: printed here, it would only be a "
+                "page saying so. Save it to open in Adobe Reader on another computer, or print it "
+                "to a PDF there and import that. (ARMS draws DA 2062s and DA 3749s itself, on "
+                "their own screens.)"
+            )
         self.job_title = path.name
         self.short_name = path.stem
 
@@ -43,14 +51,14 @@ class PrintDocumentModal(PrintModal):
         return self.data
 
     def compose_options(self) -> ComposeResult:
-        if self.pages != 1:
+        if self.can_print and self.pages != 1:
             with Horizontal(classes="field-row"):
                 # CUPS leaves the others out, so a saved PDF still has them all.
                 yield Label("First page only (Save PDF keeps all):")
                 yield TextSwitch(False, id="first_page")
 
     def page_ranges(self) -> str:
-        if self.pages != 1 and self.query_one("#first_page", Switch).value:
+        if self.can_print and self.pages != 1 and self.query_one("#first_page", Switch).value:
             return "1"
         return ""
 
@@ -129,7 +137,7 @@ class ImportFileModal(ModalScreen[bool]):
         except (documents.DocumentError, RuntimeError) as exc:  # RuntimeError: ~ with no home
             error.update(str(exc))
             return
-        self.app.notify(f"Imported {path.name}.", markup=False)
+        self.app.notify(documents.import_message([path]), markup=False, timeout=10)
         self.dismiss(True)
 
 
@@ -199,7 +207,7 @@ class DocumentsScreen(Screen):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#documents_table", DataTable).add_columns("Name", "Size", "Added")
+        self.query_one("#documents_table", DataTable).add_columns("Name", "Pages", "Size", "Added")
         self._reload()
         table = self.query_one("#documents_table", DataTable)
         (table if table.row_count else self.query_one("#import_document")).focus()
@@ -222,8 +230,16 @@ class DocumentsScreen(Screen):
                 info = path.stat()
             except OSError:
                 continue  # deleted since it was listed
+            details = documents.info(path)
+            if details is None:
+                pages = ""
+            elif details.adobe_only:
+                pages = "Adobe only"  # see PrintDocumentModal
+            else:
+                pages = str(details.pages or "?")
             cells = (
                 escape(path.name),
+                pages,
                 f"{max(info.st_size / 1024, 1):,.0f} KB",
                 f"{datetime.fromtimestamp(info.st_mtime):%Y-%m-%d}",
             )
