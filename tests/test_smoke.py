@@ -3521,6 +3521,35 @@ def _pdf(text: str) -> bytes:
     return b"%PDF-1.4\n% " + text.encode() + b"\n%%EOF\n"
 
 
+_DATA = Path(__file__).parent / "data"
+
+
+def _xfa_pdf(template: bytes, datasets: bytes = b"") -> bytes:
+    """A PDF holding an XFA form as Designer saves dynamic ones: no real pages."""
+    import zlib
+
+    objects = [
+        b"<< /Type /Catalog /NeedsRendering true /Pages 2 0 R /AcroForm << /XFA [(template) 3 0 R"
+        + (b" (datasets) 4 0 R" if datasets else b"")
+        + b"] >> >>",
+        b"<< /Type /Pages /Count 1 /Kids [] >>",
+    ]
+    for stream in [template] + ([datasets] if datasets else []):
+        packed = zlib.compress(stream)
+        objects.append(b"<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream" % (len(packed), packed))
+    out = bytearray(b"%PDF-1.7\n")
+    for number, body in enumerate(objects, start=1):
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    return bytes(out + b"trailer\n<< /Root 1 0 R >>\n%%EOF\n")
+
+
+def _pdf_pages(data: bytes) -> list[bytes]:
+    """The content of each page of a PDF that arms.pdf wrote."""
+    import re
+
+    return re.findall(rb"stream\n(.*?)\nendstream", data, re.S)
+
+
 def _buttons_on_screen(app):
     for button in app.screen.query(Button):
         if button.display:
@@ -3653,6 +3682,32 @@ def test_documents(monkeypatch, tmp_path):
             (folder / "DA Form 2062.pdf").unlink()
             screen._reload()
 
+            # One that ARMS draws itself: Print sends that, saving keeps the original.
+            xfa_form = _xfa_pdf((_DATA / "xfa-form.xml").read_bytes())
+            (source / "DA Form 3161.pdf").write_bytes(xfa_form)
+            await import_file(source / "DA Form 3161.pdf")
+            row = [k.value for k in table.rows].index("DA Form 3161.pdf")
+            assert table.get_row_at(row)[1] == "2"
+            table.move_cursor(row=row)
+            await press("print_document")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            _buttons_on_screen(app)
+            heading = str(app.screen.query_one(".stats", Static).render())
+            assert "(2 pages)" in heading and "ARMS draws itself" in heading
+            app.screen.query_one("#first_page", Switch).value = True
+            await press("print")
+            assert app.screen is screen
+            job = (tmp_path / "cups" / "job.pdf").read_bytes()
+            assert job.startswith(b"%PDF") and b"(HAND RECEIPT) Tj" in job
+            assert "page-ranges=1" in (tmp_path / "cups" / "args").read_text()
+            await press("print_document")
+            app.screen.query_one("#pdf_path", Input).value = str(tmp_path / "saved-3161.pdf")
+            await press("save_pdf")
+            assert app.screen is screen and (tmp_path / "saved-3161.pdf").read_bytes() == xfa_form
+            (folder / "DA Form 3161.pdf").unlink()
+            screen._reload()
+
             # Someone else deleted it meanwhile.
             (folder / "SOP.pdf").unlink()
             table.move_cursor(row=[k.value for k in table.rows].index("SOP.pdf"))
@@ -3718,8 +3773,147 @@ def test_adobe_only_forms(tmp_path):
     (tmp_path / "SOP.pdf").write_bytes(_pdf("sop"))
     assert documents.import_message([tmp_path / "SOP.pdf"]) == "Imported SOP.pdf."
     assert documents.import_message([tmp_path / "SOP.pdf", tmp_path / "Form.pdf"]) == (
-        "Imported 2 PDFs. Form.pdf only opens in Adobe Reader, so ARMS can save it but not print it."
+        "Imported 2 PDFs. Form.pdf only opens in Adobe Reader, and ARMS can't draw it, so ARMS can "
+        "save it but not print it."
     )
+    # One that ARMS draws: no warning.
+    (tmp_path / "Drawn.pdf").write_bytes(_xfa_pdf((_DATA / "xfa-form.xml").read_bytes()))
+    assert documents.import_message([tmp_path / "Drawn.pdf"]) == "Imported Drawn.pdf."
+    found = documents.info(tmp_path / "Drawn.pdf")
+    assert found.adobe_only and found.printable and found.pages == 2
+    found = documents.info(tmp_path / "Form.pdf")
+    assert found.adobe_only and not found.printable and found.pages is None
+
+
+def test_aes():
+    from arms.aes import AES
+
+    # FIPS-197, appendix C
+    plain = bytes.fromhex("00112233445566778899aabbccddeeff")
+    for key, cipher in (
+        ("000102030405060708090a0b0c0d0e0f", "69c4e0d86a7b0430d8cdb78070b4c55a"),
+        ("000102030405060708090a0b0c0d0e0f1011121314151617", "dda97ca4864cdfe06eaf70a0ec0d7191"),
+        ("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "8ea2b7ca516745bfeafc49904b496089"),
+    ):
+        aes = AES(bytes.fromhex(key))
+        assert aes.encrypt_block(plain).hex() == cipher
+        assert aes.decrypt_block(bytes.fromhex(cipher)) == plain
+    # NIST SP 800-38A, F.2.1 (CBC-AES128), first two blocks
+    aes = AES(bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c"))
+    iv = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+    plain = bytes.fromhex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51")
+    cipher = bytes.fromhex("7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2")
+    assert aes.encrypt_cbc(plain, iv) == cipher and aes.decrypt_cbc(cipher, iv) == plain
+
+
+def test_xfa_encrypted_forms():
+    """Encrypted by qpdf, not by ARMS: see tests/data/README.md."""
+    from arms import pdf_read
+
+    for name in ("rc4-128", "aes-128", "aes-256"):
+        template = pdf_read.xfa_template((_DATA / f"xfa-{name}.pdf").read_bytes())
+        assert template.startswith(b"<template") and b"SECRET FORM" in template, name
+    with pytest.raises(pdf_read.PDFReadError, match="password"):
+        pdf_read.xfa_template((_DATA / "xfa-password.pdf").read_bytes())
+    assert pdf_read.xfa_template(_pdf("plain")) is None
+
+
+def test_xfa_text_layout():
+    """Line breaks and positions that Adobe's Designer cached in the Army's
+    own forms, for text it laid out."""
+    import xml.etree.ElementTree as ET
+
+    from arms import xfa
+
+    def lines(xml, width, height):
+        draw = ET.fromstring(xml)
+        form = xfa._Form.__new__(xfa._Form)
+        form.ids = {}
+        text = form.text(draw, width)
+        top = {"middle": (height - text.height) / 2, "bottom": height - text.height}.get(
+            text.lines[0].para.v_align, 0
+        )
+        out = []
+        for line in text.lines:
+            para = line.para
+            room = width - para.margin_left - para.margin_right - line.indent
+            left = para.margin_left + line.indent + {"center": max(0, room - line.width) / 2}.get(para.h_align, 0)
+            out.append(("".join(t for t, _ in line.segments), round(left, 2), round(top + line.ascent, 2)))
+            top += line.height
+        return out
+
+    # DA 2404: wrapped exactly at the box's width, 1.2 em apart.
+    assert lines(
+        '<draw><value><text>ALL INSPECTIONS AND EQUIPMENT CONDITIONS RECORDED ON THIS FORM HAVE BEEN '
+        "DETERMINED \u2029 IN ACCORDANCE WITH DIAGNOSTIC PROCEDURES AND STANDARDS IN THE TM CITED "
+        'HEREON.</text></value><para vAlign="middle" hAlign="center"/><font posture="italic" '
+        'typeface="Arial" size="8pt" weight="bold"/></draw>',
+        406.243, 17.6,
+    ) == [  # fmt: skip
+        ("ALL INSPECTIONS AND EQUIPMENT CONDITIONS RECORDED ON THIS FORM HAVE BEEN DETERMINED", 0, 6.32),
+        (" IN ACCORDANCE WITH DIAGNOSTIC PROCEDURES AND STANDARDS IN THE TM CITED HEREON.", 11.56, 15.92),
+    ]
+    # DA 5513: a set line height, and a centred line a little too long.
+    assert lines(
+        '<draw><value><text>ISSUED BY \u2029(Printed Name/Signature)</text></value><para vAlign="middle" '
+        'hAlign="center" lineHeight="8pt"/><font size="8pt" typeface="Arial"/></draw>',
+        90.504, 18.864,
+    ) == [("ISSUED BY", 23.91, 7.75), ("(Printed Name/Signature)", 0, 15.75)]
+    # DA 2404: a space run breaks, and <p><br/></p> is one empty line.
+    assert [line[0] for line in lines(
+        '<draw><value><exData contentType="text/html"><body xmlns="http://www.w3.org/1999/xhtml">'
+        '<p>STOCK NO.<span style="xfa-spacerun:yes">\u00a0</span><span style="font-style:italic">b.'
+        '</span></p><p><br/></p><p>c.</p></body></exData></value><font size="8pt" typeface="Arial"/>'
+        "</draw>",
+        45.79, 30,
+    )] == ["STOCK NO.", "b.", "", "c."]  # fmt: skip
+
+
+def test_xfa_forms():
+    from arms import pdf, xfa
+
+    template = (_DATA / "xfa-form.xml").read_bytes()
+    drawn = xfa.render(_xfa_pdf(template), "Hand receipt")
+    first, second = _pdf_pages(drawn)
+    assert b"/MediaBox [0 0 612.00 792.00]" in drawn
+    assert b"(HAND RECEIPT) Tj" in first and b"(Page 1 of 2) Tj" in first
+    assert b"(Add a row)" not in first, "buttons aren't printed"
+    assert b" c " in first, "the frame has round corners"
+    assert b"0.882 0.882 0.882 rg" in first, "the shaded box"
+    families = list(pdf.FAMILIES)
+    times = b"/F%d " % (1 + 4 * families.index("serif") + 1)  # bold Times
+    assert times in first, "the note is in Times"
+    assert b"(CONTINUED) Tj" in second and b"/F%d " % (1 + 4 * families.index("mono")) in second
+    assert b"Page" not in second and b" c " not in second, "the second page area has no frame"
+    # The rows repeat until the page is full: 7in left under the 2in top, at
+    # 0.3in a row, makes 23 rows of two boxes, four edges each. CONTINUED
+    # starts the next page anyway, so it isn't pushed off this one.
+    assert first.count(b" 2 J ") == 4 * 2 * 23 + 4 + 4, "rows, the FROM box and the check box"
+    # No more than the form allows, and a row that can't repeat stays as it is.
+    limited = _pdf_pages(xfa.render(_xfa_pdf(template.replace(b'max="-1"', b'max="5"')), "x"))[0]
+    assert limited.count(b" 2 J ") == 4 * 2 * 5 + 4 + 4
+    fixed = _pdf_pages(xfa.render(_xfa_pdf(template.replace(b'max="-1"', b'max="2"')), "x"))[0]
+    assert fixed.count(b" 2 J ") == 4 * 2 * 2 + 4 + 4
+    # Something below the rows on the same page stays on it.
+    below = template.replace(b'<breakBefore targetType="pageArea" target="Next"/>', b"")
+    below_pages = _pdf_pages(xfa.render(_xfa_pdf(below), "x"))
+    assert len(below_pages) == 1 and b"(CONTINUED) Tj" in below_pages[0]
+    assert below_pages[0].count(b" 2 J ") == 4 * 2 * 20 + 4 + 4, "1in less room: 20 rows"
+
+    # A radius alone doesn't round a corner: the Army's forms have square ones.
+    square = xfa.render(_xfa_pdf(template.replace(b' join="round"', b"")), "Hand receipt")
+    assert b" c " not in _pdf_pages(square)[0] and _pdf_pages(square)[0].count(b"1.00 w 2 J ") == 4
+
+    blank = b'<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><form1><Top><Issue>0</Issue><From/></Top></form1></xfa:data></xfa:datasets>'
+    assert xfa.render(_xfa_pdf(template, blank), "Hand receipt") == drawn
+    with pytest.raises(xfa.XFAError, match="filled in"):
+        xfa.render(_xfa_pdf(template, blank.replace(b"<From/>", b"<From>A Co</From>")), "Hand receipt")
+    with pytest.raises(xfa.XFAError, match="filled in"):
+        xfa.render(_xfa_pdf(template, blank.replace(b"<Issue>0", b"<Issue>1")), "Hand receipt")
+    with pytest.raises(xfa.XFAError, match="subformSet"):
+        xfa.render(_xfa_pdf(template.replace(b"<subform name=\"Rows\"", b"<subformSet/><subform name=\"Rows\"")), "x")
+    with pytest.raises(xfa.XFAError, match="no XFA form"):
+        xfa.render(_pdf("plain"), "x")
 
 
 def test_page_count():

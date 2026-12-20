@@ -14,7 +14,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from arms import storage
+from arms import pdf_read, storage, xfa
 
 MAX_SIZE = 100_000_000  # bytes
 
@@ -107,24 +107,50 @@ def _object_streams(data: bytes):
 
 
 @dataclass
-class Info:
-    pages: int | None
+class Drawing:
+    """What prints for a PDF: itself, or for a form only Adobe Reader opens,
+    the copy ARMS draws (arms.xfa), or nothing if it can't be drawn."""
+
+    data: bytes | None
     adobe_only: bool
+    problem: str = ""  # why an Adobe-only form can't be drawn
+
+    @property
+    def pages(self) -> int | None:
+        return page_count(self.data) if self.data else None
+
+
+def drawing(data: bytes, title: str) -> Drawing:
+    if not adobe_only(data):
+        return Drawing(data, False)
+    try:
+        return Drawing(xfa.render(data, title), True)
+    except (xfa.XFAError, pdf_read.PDFReadError) as exc:
+        return Drawing(None, True, str(exc))
+    except Exception:  # noqa: BLE001 - whatever else it trips on, the form just can't be printed
+        return Drawing(None, True, "ARMS couldn't work out how to draw it.")
+
+
+@dataclass
+class Info:
+    pages: int | None  # of what prints, if it does
+    adobe_only: bool
+    printable: bool
 
 
 _info_cache: dict[tuple[str, int, int], Info] = {}
 
 
 def info(path: Path) -> Info | None:
-    """Pages and adobe_only() of a stored document, or None if it can't be
-    read. Remembered for as long as the file stays the same, as the list
-    shows them for every document."""
+    """Pages, and whether it prints, of a stored document, or None if it
+    can't be read. Remembered for as long as the file stays the same, as the
+    list shows them for every document."""
     try:
         stat = path.stat()
         key = (str(path), stat.st_mtime_ns, stat.st_size)
         if key not in _info_cache:
-            data = path.read_bytes()
-            _info_cache[key] = Info(page_count(data), adobe_only(data))
+            found = drawing(path.read_bytes(), path.stem)
+            _info_cache[key] = Info(found.pages, found.adobe_only, found.data is not None)
     except OSError:
         return None
     return _info_cache[key]
@@ -260,13 +286,15 @@ def import_message(paths: list[Path]) -> str:
     """What to tell about an import, warning about forms ARMS can't print."""
     count = len(paths)
     message = f"Imported {paths[0].name}." if count == 1 else f"Imported {count} PDFs."
-    adobe = [path.name for path in paths if (found := info(path)) and found.adobe_only]
+    found = {path: info(path) for path in paths}
+    adobe = [path.name for path in paths if found[path] and found[path].adobe_only and not found[path].printable]
     if adobe:
         names = ", ".join(adobe) if len(adobe) <= 3 else f"{len(adobe)} of them"
         one = len(adobe) == 1
         message += (
-            f" {names} only {'opens' if one else 'open'} in Adobe Reader, so ARMS can save "
-            f"{'it' if one else 'them'} but not print {'it' if one else 'them'}."
+            f" {names} only {'opens' if one else 'open'} in Adobe Reader, and ARMS can't draw "
+            f"{'it' if one else 'them'}, so ARMS can save {'it' if one else 'them'} but not print "
+            f"{'it' if one else 'them'}."
         )
     return message
 

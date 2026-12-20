@@ -359,9 +359,12 @@ all see the same records, once they're in the `arms` group (see "Data").
   PDF with several pages, **First page only** prints just the first one; a
   saved PDF still has them all. Many official Army forms (DA 2062, 2404, 3161
   and others) only open in Adobe Reader, and anything else prints just a page
-  saying so. ARMS marks those "Adobe only" and won't print them, but can still
-  save them, to fill in or print to a PDF in Adobe Reader on another computer.
-  ARMS prints DA 2062s and DA 3749s itself, from their own screens. They aren't
+  saying so. ARMS prints a blank copy of those that it draws itself, with as
+  many rows as fit on the page where the form has buttons to add them, while
+  **Save PDF** and **To USB...** keep the original, to fill in with Adobe
+  Reader on another computer. A form ARMS can't draw, or one that was filled
+  in and saved, is marked "Adobe only" and can only be saved. ARMS also fills
+  in DA 2062s and DA 3749s itself, from their own screens. Documents aren't
   part of the backups, so keep the originals.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the

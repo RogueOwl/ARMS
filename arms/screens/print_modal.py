@@ -42,6 +42,10 @@ class PrintModal(ModalScreen[bool]):
     def build_pdf(self) -> bytes:
         raise NotImplementedError
 
+    def print_pdf(self) -> bytes:
+        """What Print sends, if not what's saved."""
+        return self.build_pdf()
+
     def compose_options(self) -> ComposeResult:
         """More fields, below Double-sided."""
         yield from ()
@@ -125,7 +129,7 @@ class PrintModal(ModalScreen[bool]):
             button.disabled = busy
 
     async def _print(self, printer: str) -> None:
-        data = self.build_pdf()
+        data = self.print_pdf()
         sides = self._sides()
         try:
             await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, sides, self.page_ranges())

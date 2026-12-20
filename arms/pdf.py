@@ -1,9 +1,9 @@
-"""Minimal PDF writer: just enough to lay out text, rules and shaded boxes.
+"""Minimal PDF writer: just enough to lay out text, rules and boxes.
 
 Stdlib-only on purpose, like auth.py - a printed report needs so little of the
 format that it isn't worth adding a dependency to every ARMS package. Uses the
-standard Helvetica fonts every PDF viewer/printer already has, so nothing is
-embedded. The tradeoff: only Windows-1252 characters (Western European) can be
+standard Helvetica, Times and Courier fonts every PDF viewer/printer already
+has, so nothing is embedded. The tradeoff: only Windows-1252 characters (Western European) can be
 drawn, see _encode().
 
 Coordinates are PDF-native: points (1/72 inch), origin at the bottom left.
@@ -13,19 +13,26 @@ from __future__ import annotations
 
 import unicodedata
 
+from arms import font_metrics
+
 PAGE_WIDTH = 612  # US Letter
 PAGE_HEIGHT = 792
 
-# Helvetica advance widths for ASCII 32-126, in 1/1000 of the font size
-# (from Adobe's published font metrics).
-_WIDTHS = (
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-)  # fmt: skip
+# Font families, by the names text() takes: (PDF base font names for regular,
+# bold, italic and bold italic).
+FAMILIES = {
+    "sans": ("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"),
+    "serif": ("Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"),
+    "mono": ("Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"),
+}
+
+
+def metrics(family: str = "sans", bold: bool = False, italic: bool = False):
+    """(ascent, descent, line gap, widths) of a font, in 1/1000 of its size.
+    widths are for Windows-1252 bytes 32-255."""
+    if family == "mono":
+        return 629, 157, 0, (600,) * 224
+    return font_metrics.FONTS[(family, bold, italic)]
 
 
 # Letters outside Windows-1252 that Unicode doesn't treat as letter + accent.
@@ -46,12 +53,15 @@ def _encode(text: str) -> bytes:
     return bytes(out)
 
 
-def text_width(text: str, size: float) -> float:
-    """Width of text in regular-weight Helvetica."""
+def text_width(
+    text: str, size: float, bold: bool = False, italic: bool = False, family: str = "sans",
+) -> float:  # fmt: skip
+    """Width of text, regular-weight Helvetica unless told otherwise."""
+    widths = metrics(family, bold, italic)[3]
     total = 0
-    for char in _encode(text).decode("cp1252", "replace"):
-        base = ord(unicodedata.normalize("NFKD", char)[0])  # accents don't change the width
-        total += _WIDTHS[base - 32] if 32 <= base <= 126 else 1000
+    for byte in _encode(text):
+        width = widths[byte - 32] if byte >= 32 else 0
+        total += width or widths[0]
     return total * size / 1000
 
 
@@ -94,18 +104,59 @@ class PDF:
 
     def text(
         self, x: float, y: float, text: str, size: float, bold: bool = False,
-        italic: bool = False, page: int = -1, scale: float = 100,
+        italic: bool = False, page: int = -1, scale: float = 100, family: str = "sans",
     ) -> None:  # fmt: skip
         """scale: horizontal scaling, in percent."""
-        font = f"F{1 + bold + 2 * italic}"
+        font = f"F{1 + bold + 2 * italic + 4 * list(FAMILIES).index(family)}"
         # Tz outlasts ET, so it's put back for the next text.
         squeeze = (b"%.1f Tz " % scale, b" 100 Tz") if scale != 100 else (b"", b"")
         self._pages[page] += b"BT /%s %.2f Tf %s%.2f %.2f Td %s Tj%s ET\n" % (
             font.encode(), size, squeeze[0], x, y, self._string(text), squeeze[1],
         )  # fmt: skip
 
-    def line(self, x1: float, y1: float, x2: float, y2: float, width: float = 0.5) -> None:
-        self._pages[-1] += b"%.2f w %.2f %.2f m %.2f %.2f l S\n" % (width, x1, y1, x2, y2)
+    def line(
+        self, x1: float, y1: float, x2: float, y2: float, width: float = 0.5, cap: int = 0,
+        gray: float = 0,
+    ) -> None:  # fmt: skip
+        """cap: 0 ends the line at its ends, 2 extends it by half its width (so
+        that lines meeting at a corner join cleanly). gray: 0 black, 1 white."""
+        self._pages[-1] += b"%s%.2f w %d J %.2f %.2f m %.2f %.2f l S%s\n" % (
+            b"%.3f G " % gray if gray else b"", width, cap, x1, y1, x2, y2, b" 0 G" if gray else b"",
+        )  # fmt: skip
+
+    def rectangle(
+        self, x: float, y: float, width: float, height: float, line_width: float = 0,
+        fill: tuple[float, float, float] | None = None, radius: float = 0,
+    ) -> None:  # fmt: skip
+        """A box from (x, y), its bottom left, outlined if line_width is more
+        than 0 and filled if fill (red, green, blue, each 0-1) is given. radius
+        rounds its corners."""
+        if not line_width and fill is None:
+            return
+        radius = max(0, min(radius, width / 2, height / 2))
+        if radius:
+            k = radius * 0.4477  # (1 - 0.5523), for a quarter circle drawn as a Bezier curve
+            r, t = x + width, y + height
+            path = (
+                b"%.2f %.2f m %.2f %.2f l %.2f %.2f %.2f %.2f %.2f %.2f c "
+                b"%.2f %.2f l %.2f %.2f %.2f %.2f %.2f %.2f c "
+                b"%.2f %.2f l %.2f %.2f %.2f %.2f %.2f %.2f c "
+                b"%.2f %.2f l %.2f %.2f %.2f %.2f %.2f %.2f c h"
+            ) % (
+                x + radius, y, r - radius, y, r - k, y, r, y + k, r, y + radius,
+                r, t - radius, r, t - k, r - k, t, r - radius, t,
+                x + radius, t, x + k, t, x, t - k, x, t - radius,
+                x, y + radius, x, y + k, x + k, y, x + radius, y,
+            )  # fmt: skip
+        else:
+            path = b"%.2f %.2f %.2f %.2f re" % (x, y, width, height)
+        out = b"q "
+        if fill is not None:
+            out += b"%.3f %.3f %.3f rg " % fill
+        if line_width:
+            out += b"%.2f w " % line_width
+        operator = b"B" if fill is not None and line_width else b"f" if fill is not None else b"S"
+        self._pages[-1] += out + path + b" " + operator + b" Q\n"
 
     def shaded_box(self, x: float, y: float, width: float, height: float) -> None:
         self._pages[-1] += b"0.88 g %.2f %.2f %.2f %.2f re f 0 g\n" % (x, y, width, height)
@@ -116,24 +167,23 @@ class PDF:
         return b"(" + escaped + b")"
 
     def to_bytes(self) -> bytes:
-        # Objects 1-7 are fixed; each page then takes two (page, its content).
-        page_ids = [8 + 2 * i for i in range(len(self._pages))]
+        # Objects 1-15 are fixed; each page then takes two (page, its content).
+        page_ids = [16 + 2 * i for i in range(len(self._pages))]
         font = b"<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>"
+        fonts = [name.encode() for names in FAMILIES.values() for name in names]
         objects = [
             b"<< /Type /Catalog /Pages 2 0 R >>",
             b"<< /Type /Pages /Count %d /Kids [%s] >>"
             % (len(page_ids), b" ".join(b"%d 0 R" % i for i in page_ids)),
-            font % b"Helvetica",
-            font % b"Helvetica-Bold",
-            font % b"Helvetica-Oblique",
-            font % b"Helvetica-BoldOblique",
             b"<< /Producer (ARMS) /Title %s >>" % self._string(self.title),
-        ]
+        ] + [font % name for name in fonts]
+        # Each page lists every font, F1 to F12, in FAMILIES order.
+        resources = b" ".join(b"/F%d %d 0 R" % (i + 1, i + 4) for i in range(len(fonts)))
         for page_id, content in zip(page_ids, self._pages):
             objects.append(
-                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R "
-                b"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> >>"
-                % (self.width, self.height, page_id + 1)
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R "
+                b"/Resources << /Font << %s >> >> >>"
+                % (self.width, self.height, page_id + 1, resources)
             )
             objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content))
 
@@ -146,7 +196,7 @@ class PDF:
         out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
         for offset in offsets:
             out += b"%010d 00000 n \n" % offset
-        out += b"trailer\n<< /Size %d /Root 1 0 R /Info 7 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        out += b"trailer\n<< /Size %d /Root 1 0 R /Info 3 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
             len(objects) + 1, xref,
         )  # fmt: skip
         return bytes(out)

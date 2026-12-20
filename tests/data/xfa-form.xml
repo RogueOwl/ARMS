@@ -1,0 +1,29 @@
+<template xmlns="http://www.xfa.org/schema/xfa-template/3.3/">
+<subform name="form1" layout="tb">
+<pageSet>
+<pageArea name="First"><occur max="1"/>
+<contentArea name="Body" x="0.5in" y="0.5in" w="7.5in" h="9in"/>
+<medium stock="letter" short="8.5in" long="11in"/>
+<draw name="Frame" x="0.5in" y="0.5in" w="7.5in" h="10in"><value><rectangle><edge thickness="1pt"/><corner radius="0.2in" join="round"/></rectangle></value></draw>
+<draw name="Pages" x="6in" y="10.6in" w="2in" h="10pt"><value><exData contentType="text/html"><body xmlns="http://www.w3.org/1999/xhtml" xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><p>Page<span style="xfa-spacerun:yes"> </span><span xfa:embedType="uri" xfa:embedMode="raw" xfa:embed="#current"/> of<span style="xfa-spacerun:yes"> </span><span xfa:embedType="uri" xfa:embedMode="raw" xfa:embed="#count"/></p></body></exData></value><font typeface="Arial" size="8pt"/><para hAlign="right"/></draw>
+<field name="CurrentPage" id="current" presence="hidden"><ui><numericEdit/></ui><event activity="ready" ref="$layout"><script>this.rawValue = xfa.layout.page(this);</script></event></field>
+<field name="PageCount" id="count" presence="hidden"><ui><numericEdit/></ui><event activity="ready" ref="$layout"><script>this.rawValue = xfa.layout.pageCount();</script></event></field></pageArea>
+<pageArea name="Next">
+<contentArea name="Body" x="0.5in" y="0.5in" w="7.5in" h="10in"/>
+<medium stock="letter" short="8.5in" long="11in"/></pageArea></pageSet>
+<subform name="Top" w="7.5in" h="2in">
+<breakBefore targetType="pageArea" target="First"/>
+<draw name="Title" x="0in" y="0in" w="7.5in" h="20pt"><value><text>HAND RECEIPT</text></value><font typeface="Arial" size="12pt" weight="bold"/><para hAlign="center" vAlign="middle"/></draw>
+<draw name="Rule" x="0in" y="0.5in" w="7.5in" h="0in"><value><line><edge thickness="0.5mm"/></line></value></draw>
+<draw name="Shade" x="0in" y="0.6in" w="1in" h="0.3in"><value><rectangle><edge presence="hidden"/><fill><color value="225,225,225"/></fill></rectangle></value></draw>
+<draw name="Note" x="1.5in" y="0.6in" w="2in" h="0.5in"><value><exData contentType="text/html"><body xmlns="http://www.w3.org/1999/xhtml"><p style="text-indent:-30pt"><span style="font-weight:bold">NOTE</span> - Times text that wraps onto a second line.</p><p><br/></p></body></exData></value><font typeface="Times New Roman" size="9pt"/><para lineHeight="10pt"/></draw>
+<field name="From" x="4in" y="0.6in" w="3in" h="0.3in"><ui><textEdit/></ui><caption reserve="0.5in"><value><text>FROM:</text></value><font typeface="Arial" size="8pt"/></caption><border><edge/></border></field>
+<field name="Issue" x="4in" y="1in" w="10pt" h="10pt"><ui><checkButton size="10pt"><border><edge/></border></checkButton></ui><value><text>0</text></value><items><text>1</text><text>0</text></items></field>
+<field name="Add" x="5in" y="1in" w="1in" h="12pt" relevant="-print"><ui><button/></ui><caption><value><text>Add a row</text></value></caption></field></subform>
+<subform name="Rows" layout="table" columnWidths="1in 6.5in">
+<subform name="Row" layout="row"><occur min="2" max="-1"/>
+<field name="Item" h="0.3in"><ui><textEdit/></ui><border><edge/></border></field>
+<field name="Description" h="0.3in"><ui><textEdit/></ui><border><edge/></border></field></subform></subform>
+<subform name="Continued" w="7.5in" h="1in">
+<breakBefore targetType="pageArea" target="Next"/>
+<draw name="More" x="0in" y="0in" w="7.5in" h="12pt"><value><text>CONTINUED</text></value><font typeface="Courier" size="10pt"/></draw></subform></subform></template>

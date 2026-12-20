@@ -31,24 +31,35 @@ class PrintDocumentModal(PrintModal):
     def __init__(self, path: Path, data: bytes) -> None:
         super().__init__()
         self.data = data
+        # For a form only Adobe Reader opens, Print sends the blank copy ARMS
+        # draws, but saving keeps the original, which Adobe Reader can fill in.
+        self.drawing = documents.drawing(data, path.stem)
         # None if it can't be told, as in some encrypted PDFs: then the
         # switch is offered anyway, in case it has more than one.
-        self.pages = documents.page_count(data)
+        self.pages = self.drawing.pages
         pages = f" ({self.pages} pages)" if self.pages and self.pages > 1 else ""
         self.heading = f"Print {escape(path.name)}{pages}"  # shown as markup
-        self.can_print = not documents.adobe_only(data)
-        if not self.can_print:
+        self.can_print = self.drawing.data is not None
+        if self.drawing.adobe_only and self.can_print:
+            self.heading += (
+                ": a blank copy that ARMS draws itself, as the file only opens in Adobe Reader. "
+                "Saving keeps the original."
+            )
+        elif not self.can_print:
             self.heading = (
                 f"{escape(path.name)} only opens in Adobe Reader: printed here, it would only be a "
-                "page saying so. Save it to open in Adobe Reader on another computer, or print it "
-                "to a PDF there and import that. (ARMS draws DA 2062s and DA 3749s itself, on "
-                "their own screens.)"
+                f"page saying so. {escape(self.drawing.problem)} Save it to open in Adobe Reader "
+                "on another computer, or print it to a PDF there and import that. (ARMS draws DA "
+                "2062s and DA 3749s itself, on their own screens.)"
             )
         self.job_title = path.name
         self.short_name = path.stem
 
     def build_pdf(self) -> bytes:
         return self.data
+
+    def print_pdf(self) -> bytes:
+        return self.drawing.data or self.data
 
     def compose_options(self) -> ComposeResult:
         if self.can_print and self.pages != 1:
@@ -233,7 +244,7 @@ class DocumentsScreen(Screen):
             details = documents.info(path)
             if details is None:
                 pages = ""
-            elif details.adobe_only:
+            elif not details.printable:
                 pages = "Adobe only"  # see PrintDocumentModal
             else:
                 pages = str(details.pages or "?")
