@@ -360,7 +360,8 @@ all see the same records, once they're in the `arms` group (see "Data").
   saved PDF still has them all. Many official Army forms (DA 2062, 2404, 3161
   and others) only open in Adobe Reader, and anything else prints just a page
   saying so. ARMS prints a blank copy of those that it draws itself, with as
-  many rows as fit on the page where the form has buttons to add them, while
+  many rows as fit on the page where the form has buttons to add them (and
+  without the column those buttons sit in), while
   **Save PDF** and **To USB...** keep the original, to fill in with Adobe
   Reader on another computer. A form ARMS can't draw, or one that was filled
   in and saved, is marked "Adobe only" and can only be saved. ARMS also fills

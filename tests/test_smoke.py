@@ -3916,6 +3916,39 @@ def test_xfa_forms():
         xfa.render(_pdf("plain"), "x")
 
 
+
+def test_xfa_screen_columns():
+    """A table column that only holds buttons for the screen goes, and its
+    width goes to the widest column, with the headings above moving along."""
+    import re
+
+    from arms import pdf, xfa
+
+    template = b"""<template xmlns="http://www.xfa.org/schema/xfa-template/3.3/"><subform name="f" layout="tb">
+<pageSet><pageArea name="P"><contentArea x="1in" y="1in" w="6in" h="9in"/><medium stock="letter" short="8.5in" long="11in"/></pageArea></pageSet>
+<subform name="Head" w="6in" h="1in">
+<draw name="Rule" x="0in" y="0.5in" w="6in" h="0in"><value><line><edge/></line></value></draw>
+<draw name="Gray" x="0in" y="0.5in" w="0.5in" h="0.5in"><value><rectangle><edge presence="hidden"/><fill><color value="200,200,200"/></fill></rectangle></value></draw>
+<draw name="Heading" x="2in" y="0.6in" w="2in" h="12pt"><value><text>DESCRIPTION</text></value><font typeface="Arial" size="8pt"/><para hAlign="center"/></draw></subform>
+<subform name="Rows" layout="table" columnWidths="0.5in 1in 4.5in">
+<subform name="Row" layout="row"><occur max="1"/>
+<field name="Add" relevant="-print"><ui><button/></ui><caption><value><text>+</text></value></caption></field>
+<field name="Item" h="0.3in"><ui><textEdit/></ui><border><edge/></border></field>
+<field name="Description" h="0.3in"><ui><textEdit/></ui><border><edge/></border></field></subform></subform></subform></template>"""
+    drawn = xfa.render_template(template, "x")
+    # Item starts at the margin (72), Description takes the 0.5in: 144 to 504.
+    assert b"72.00 648.00 m 144.00 648.00 l S" in drawn
+    assert b"144.00 648.00 m 504.00 648.00 l S" in drawn
+    assert b" rg" not in drawn, "the gray box above the buttons went with them"
+    # The heading keeps its 2in, centred where its centre went: 3in in the
+    # description column becomes 1in + 1.5in * 5/4.5.
+    x = float(re.search(rb"([\d.]+) [\d.]+ Td \(DESCRIPTION\)", drawn).group(1))
+    width = pdf.text_width("DESCRIPTION", 8)
+    assert abs(x + width / 2 - (72 + 72 * (1 + 1.5 * 5 / 4.5))) < 0.05
+    # A form whose buttons print keeps the column.
+    kept = xfa.render_template(template.replace(b' relevant="-print"', b""), "x")
+    assert b"108.00 648.00 m 180.00 648.00 l S" in kept and b" rg" in kept
+
 def test_page_count():
     import zlib
 

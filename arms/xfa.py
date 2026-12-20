@@ -582,6 +582,12 @@ class _Form:
         self.page_count = 1
         # Instances added to repeating subforms beyond their initial count, by id.
         self.extra: dict[int, int] = {}
+        # Tables whose screen-only columns were given away (widths, by id),
+        # and the column headings above them that moved: (x, w), or None
+        # for one that went with the columns.
+        self.widths: dict[int, list[float]] = {}
+        self.moved: dict[int, tuple[float, float | None] | None] = {}
+        self._drop_screen_columns()
 
     def _check(self, root: ET.Element) -> None:
         for element in root.iter():
@@ -597,6 +603,112 @@ class _Form:
                     raise XFAError("The form uses prototypes, which ARMS can't draw yet.")
             if name == "subform" and element.get("layout") in ("rl-tb", "rl-row"):
                 raise XFAError("The form flows right to left, which ARMS can't draw.")
+
+    # --- Columns only for the screen ---
+
+    def _drop_screen_columns(self) -> None:
+        """Give the columns of a table that only hold buttons for the screen
+        (the 3161's add and move row buttons, relevant="-print") to its
+        widest column, by request, instead of printing them empty. The
+        headings drawn above the table move with its columns."""
+        parents = {kid: parent for parent in self.root.iter() for kid in parent}
+        for table in self.root.iter():
+            if _tag(table) != "subform" or table.get("layout") != "table":
+                continue
+            try:
+                widths = [_measure(c) for c in (table.get("columnWidths") or "").split()]
+            except ValueError:
+                continue
+            if not widths or "-1" in (table.get("columnWidths") or "").split():
+                continue
+            unused: set[int] = set()
+            printed: list[range] = []
+            for row in table:
+                if _tag(row) != "subform" or row.get("layout") != "row":
+                    continue
+                column = 0
+                for cell in row:
+                    if _tag(cell) not in _CONTENT or _hidden(cell):
+                        continue
+                    span = int(cell.get("colSpan") or 1)
+                    span = len(widths) - column if span < 0 else span
+                    columns = range(column, min(column + span, len(widths)))
+                    if _printed(cell):
+                        printed.append(columns)
+                    else:
+                        unused.update(columns)
+                    column += span
+            # A printed cell that lies wholly in them keeps its columns.
+            for columns in printed:
+                if columns and all(c in unused for c in columns):
+                    unused.difference_update(columns)
+            kept = [c for c in range(len(widths)) if c not in unused]
+            if not unused or not kept:
+                continue
+            widest = max(kept, key=lambda c: widths[c])
+            new = [0.0 if c in unused else w for c, w in enumerate(widths)]
+            new[widest] += sum(widths[c] for c in unused)
+            self.widths[id(table)] = new
+            parent = parents.get(table)
+            if parent is not None:
+                self._move_headings(parent, table, widths, new)
+
+    def _move_headings(self, parent, table, old: list[float], new: list[float]) -> None:
+        """Move the column headings in the positioned subform just before the
+        table: what's below its last line across the whole width."""
+        siblings = [kid for kid in parent if _tag(kid) in _CONTENT and not _hidden(kid)]
+        index = siblings.index(table) if table in siblings else 0
+        header = siblings[index - 1] if index > 0 else None
+        if header is None or _tag(header) != "subform" or header.get("layout", "position") != "position":
+            return
+        width = _measure(header.get("w"))
+        band = None
+        for kid in header:
+            value = _child(kid, "value")
+            if _tag(kid) == "draw" and value is not None and _child(value, "line") is not None:
+                if not _measure(kid.get("h")) and _measure(kid.get("w")) >= 0.95 * width > 0:
+                    band = max(band or 0.0, _measure(kid.get("y")))
+        if band is None:
+            return
+        origin = _measure(table.get("x")) - _measure(header.get("x")) - _insets(_child(header, "margin"))[0]
+        edges = [0.0]
+        for w in old:
+            edges.append(edges[-1] + w)
+        starts = [0.0]
+        for w in new:
+            starts.append(starts[-1] + w)
+
+        def place(x: float) -> tuple[float, bool]:
+            """Where x goes, and whether it was in a column that went."""
+            t = x - origin
+            for c, w in enumerate(old):
+                if edges[c] <= t < edges[c + 1]:
+                    if not new[c]:
+                        return origin + starts[c], True
+                    return origin + starts[c] + (t - edges[c]) * new[c] / w, False
+            return x, False
+
+        for kid in header:
+            if _tag(kid) not in _CONTENT or _measure(kid.get("y")) < band - 0.01:
+                continue
+            x = _measure(kid.get("x"))
+            w = _measure(kid.get("w")) if kid.get("w") else None
+            left, gone = place(x)
+            if w is None or kid.get("anchorType", "topLeft") != "topLeft":
+                self.moved[id(kid)] = None if gone and not w else (left, w)
+                continue
+            right, right_gone = place(x + w - 0.01)
+            value = _child(kid, "value")
+            shape = value is not None and any(_tag(v) in ("line", "rectangle") for v in value)
+            if gone and right_gone:
+                self.moved[id(kid)] = None
+            elif shape or not w:
+                self.moved[id(kid)] = (left, max(0.0, right + 0.01 - left) if w else 0.0)
+            else:
+                # Text keeps its width, so it wraps as before, centred where
+                # its centre went.
+                centre, _ = place(x + w / 2)
+                self.moved[id(kid)] = (centre - w / 2, w)
 
     # --- Pages ---
 
@@ -876,8 +988,14 @@ class _Form:
         if layout == "position":
             right = bottom = 0.0
             for kid in self._instances(element):
-                kid_laid = self.lay(kid)
                 kx, ky = _measure(kid.get("x")), _measure(kid.get("y"))
+                if id(kid) in self.moved:
+                    if self.moved[id(kid)] is None:
+                        continue
+                    kx, kw = self.moved[id(kid)]
+                    kid_laid = self.lay(kid, size=(kw, None))
+                else:
+                    kid_laid = self.lay(kid)
                 kx, ky = _anchor(kid, kx, ky, kid_laid)
                 laid.children.append((margin[0] + kx, margin[1] + ky, kid_laid))
                 right, bottom = max(right, kx + kid_laid.width), max(bottom, ky + kid_laid.height)
@@ -920,6 +1038,8 @@ class _Form:
         return laid
 
     def _columns(self, table: ET.Element, width: float) -> list[float]:
+        if id(table) in self.widths:
+            return self.widths[id(table)]
         widths = [_measure(c) if c != "-1" else -1.0 for c in (table.get("columnWidths") or "").split()]
         if not widths or any(w < 0 for w in widths):
             raise XFAError("The form has a table with column widths ARMS can't work out.")
