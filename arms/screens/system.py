@@ -16,15 +16,13 @@ from rich.text import Text
 
 from textual import events
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
-from textual.message import Message
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, OptionList, Select, Static
 
 from arms import system
 from arms.screens.armorers import ConfirmModal
-from arms.selectable import CheckableDataTable, show_count
+from arms.screens.file_browser import HELP, BrowserTable, FolderBrowsing
 from arms.sortable import SortableDataTable
 
 _MAX_SUGGESTIONS = 50
@@ -329,42 +327,7 @@ class UsbPdfModal(_UsbSaveModal):
         return system.save_pdf_to_usb(self.data, self.stem, drive)
 
 
-class BrowserTable(CheckableDataTable):
-    """Files and folders: Enter, or a click, opens a folder instead of ticking
-    it, and folders can't be ticked. Backspace goes up a folder."""
-
-    UP = ".."  # the key of the row that goes up
-
-    BINDINGS = [Binding("backspace", "up", "Up a folder", show=False)]
-
-    class Opened(Message):
-        def __init__(self, key: str) -> None:
-            self.key = key
-            super().__init__()
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.folders: set[str] = set()
-
-    def _toggle(self, row_index: int) -> None:
-        key = self._row_key(row_index)
-        if key in self.folders:
-            self.post_message(self.Opened(key))
-        else:
-            super()._toggle(row_index)
-
-    def set_checked(self, keys: set[str]) -> None:
-        super().set_checked(set(keys) - self.folders)
-
-    def action_up(self) -> None:
-        if self.UP in self.folders:
-            self.post_message(self.Opened(self.UP))
-
-    def highlighted_key(self) -> str | None:
-        return self._row_key(self.cursor_row) if self.row_count else None
-
-
-class UsbImportModal(_SystemActions, ModalScreen[bool]):
+class UsbImportModal(FolderBrowsing, _SystemActions, ModalScreen[bool]):
     """Imports PDFs from a USB drive or an Android phone into the documents
     folder, browsing its folders. A drive stays mounted from when it's picked
     until it's left: by importing, cancelling, picking another or Look Again.
@@ -378,15 +341,14 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
         self._open: system.UsbDrive | None = None
         # Folders from the top down to the one shown; None is the top.
         self._trail: list[system.UsbEntry | None] = []
-        self._entries: dict[str, system.UsbEntry] = {}
-        self._ticked: dict[str, system.UsbEntry] = {}  # in every folder
+        self._reset_browsing()
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(classes="form-box tight", id="usb_browser"):
+        with VerticalScroll(classes="form-box tight", id="file_browser"):
             yield Static(id="usb_help", classes="stats", markup=False)
             yield Select([], id="drive", prompt="No USB drive or phone found")
-            yield Label("", id="usb_where", markup=False)
-            yield BrowserTable(id="usb_files", cursor_type="row")
+            yield Label("", id="browse_where", markup=False)
+            yield BrowserTable(id="browse_files", cursor_type="row")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
                 yield Button("Import", variant="primary", id="import_pdfs")
@@ -394,7 +356,7 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
                 yield Button("Cancel", id="cancel")
 
     def on_mount(self) -> None:
-        self.query_one("#usb_files", DataTable).add_columns("Sel", "Name", "Size")
+        self.query_one("#browse_files", DataTable).add_columns("Sel", "Name", "Size")
         self._show(None, [])
         self.run_worker(self._load(), group="usb", exclusive=True)
 
@@ -411,7 +373,7 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
 
     async def _load(self) -> None:
         await self._close()
-        self._ticked = {}
+        self._reset_browsing()
         self._show(None, [])
         worked, drives = await self._perform("", system.usb_drives_and_phones)
         if not worked:
@@ -433,7 +395,7 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
 
     async def _open_drive(self, drive: system.UsbDrive | None) -> None:
         await self._close()
-        self._ticked = {}
+        self._reset_browsing()
         self._show(None, [])
         if drive is None:
             return
@@ -470,9 +432,9 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
         highlight: system.UsbEntry | None = None,
     ) -> None:
         """highlight: the folder just left, to land on it."""
-        table = self.query_one("#usb_files", BrowserTable)
+        table = self.query_one("#browse_files", BrowserTable)
         help_text = self.query_one("#usb_help", Static)
-        where = self.query_one("#usb_where", Label)
+        where = self.query_one("#browse_where", Label)
         table.display = where.display = drive is not None
         if drive is None:
             self._entries = {}
@@ -482,39 +444,10 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
             )
             self._update_count()
             return
-        help_text.update(
-            "Enter opens a folder, Space ticks a PDF (in as many folders as you like), "
-            "Backspace goes up. Leave it plugged in until you import or cancel."
-        )
+        help_text.update(f"{HELP} Leave it plugged in until you import or cancel.")
         names = [entry.name for entry in self._trail if entry is not None]
         where.update(f"{drive.label}: /{'/'.join(names)}")
-        self._entries = {entry.key: entry for entry in entries}
-        rows = []
-        if len(self._trail) > 1:
-            rows.append((("", "../  (up a folder)", ""), BrowserTable.UP, ".."))
-        for entry in entries:
-            size = "" if entry.is_folder else f"{max(entry.size / 1024, 1):,.0f} KB"
-            rows.append((("", escape(entry.name + ("/" if entry.is_folder else "")), size), entry.key, entry.name))
-        table.folders = {key for key, entry in self._entries.items() if entry.is_folder}
-        if len(self._trail) > 1:
-            table.folders.add(BrowserTable.UP)
-        table.checked = {key for key in self._ticked if key in self._entries}
-        table.load_rows(rows)
-        if highlight is not None and highlight.key in self._entries:
-            table.move_cursor(row=[key for _, key, _ in rows].index(highlight.key))
-        table.focus()
-        if not entries:
-            self._set_error("There are no folders or PDFs here.")
-
-    def on_checkable_data_table_checked_changed(self, event: CheckableDataTable.CheckedChanged) -> None:
-        # The ticks shown are this folder's; those in other folders stay.
-        here = {key for key, entry in self._entries.items() if not entry.is_folder}
-        self._ticked = {key: entry for key, entry in self._ticked.items() if key not in here}
-        self._ticked.update({key: self._entries[key] for key in event.data_table.checked if key in self._entries})
-        self._update_count()
-
-    def _update_count(self) -> None:
-        show_count(self.query_one("#import_pdfs", Button), "Import", len(self._ticked))
+        self._fill(entries, len(self._trail) > 1, highlight.key if highlight else None)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -522,12 +455,7 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
         elif event.button.id == "look_again":
             self.run_worker(self._load(), group="usb", exclusive=True)
         elif event.button.id == "import_pdfs":
-            files = list(self._ticked.values())
-            if not files:
-                key = self.query_one("#usb_files", BrowserTable).highlighted_key()
-                entry = self._entries.get(key)
-                if entry is not None and not entry.is_folder:
-                    files = [entry]
+            files = self._chosen()
             if self._open is None or not files:
                 self._set_error(
                     "Tick the PDFs to import with Space." if self._open
@@ -544,7 +472,7 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
     def _set_busy(self, busy: bool) -> None:
         super()._set_busy(busy)
         self.query_one("#drive", Select).disabled = busy
-        self.query_one("#usb_files").disabled = busy
+        self.query_one("#browse_files").disabled = busy
 
     async def _import(self, drive: system.UsbDrive, files: list[system.UsbEntry]) -> None:
         worked, imported = await self._perform(

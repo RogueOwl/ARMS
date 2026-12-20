@@ -133,12 +133,12 @@ Input.filter {
     max-height: 8;
 }
 
-#extra_items, #usb_files {
+#extra_items, #browse_files {
     max-height: 6;
 }
 
 /* Wider than other dialogs: room for long file names. */
-#usb_browser {
+#file_browser {
     width: 76;
     max-width: 100%;
 }

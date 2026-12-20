@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from arms import storage
@@ -83,6 +84,15 @@ def import_data(data: bytes, name: str, folder: Path) -> Path:
             raise DocumentError(f"Could not import {path.name}: {exc.strerror or exc}") from None
     storage.share(path)
     return path
+
+
+def import_all(files: list[tuple[Path, str]], folder: Path) -> list[Path]:
+    """Import (file, name) pairs, or none of them if one won't do."""
+    if not files:
+        raise DocumentError("Those PDFs aren't there any more.")
+    for path, name in files:
+        check_file(path, name)
+    return [import_file(path, folder, name) for path, name in files]
 
 
 def check_file(source: Path, name: str | None = None) -> None:
@@ -163,3 +173,44 @@ def rename(path: Path, new_name: str) -> Path:
     except OSError as exc:
         raise DocumentError(f"Could not rename {path.name}: {exc.strerror or exc}") from None
     return target
+
+
+# --- Browsing for PDFs to import ---
+
+
+@dataclass
+class Entry:
+    """A file or folder, for browsing."""
+
+    key: str  # where it is; here, its full path
+    name: str
+    is_folder: bool
+    size: int
+
+
+def list_folder(folder: Path, follow_links: bool = True) -> list[Entry]:
+    """Everything in a folder, unsorted. See folders_and_pdfs()."""
+    entries = []
+    try:
+        with os.scandir(folder) as listing:
+            for item in listing:
+                try:
+                    is_folder = item.is_dir(follow_symlinks=follow_links)
+                    if is_folder or item.is_file(follow_symlinks=follow_links):
+                        size = 0 if is_folder else item.stat(follow_symlinks=follow_links).st_size
+                        entries.append(Entry(str(folder / item.name), item.name, is_folder, size))
+                except OSError:
+                    continue  # a broken link, or gone since it was listed
+    except OSError as exc:
+        raise DocumentError(f"Could not open {folder}: {exc.strerror or exc}") from None
+    return entries
+
+
+def folders_and_pdfs(entries: list) -> list:
+    """Folders first, then PDFs, by name. Hidden ones, such as other systems'
+    .Trashes, are left out."""
+    entries = [
+        entry for entry in entries
+        if not entry.name.startswith(".") and (entry.is_folder or entry.name.lower().endswith(".pdf"))
+    ]  # fmt: skip
+    return sorted(entries, key=lambda entry: (not entry.is_folder, entry.name.casefold()))

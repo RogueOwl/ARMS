@@ -39,8 +39,10 @@ class PrintDocumentModal(PrintModal):
 
 
 class ImportFileModal(ModalScreen[bool]):
-    """A file on this computer, or on dedicated systems, a USB drive or phone
-    (in a dialog of its own, like To USB... in the print dialog)."""
+    """A file on this computer, typed or found with Browse..., or on dedicated
+    systems, from a USB drive or phone instead of Browse... (where ARMS mounts
+    drives itself, and its account has no files worth browsing). Both open a
+    dialog of their own, like To USB... in the print dialog."""
 
     def __init__(self, folder: Path) -> None:
         super().__init__()
@@ -52,7 +54,8 @@ class ImportFileModal(ModalScreen[bool]):
             yield Static(
                 "Import PDFs from a USB drive or phone, or a PDF from a file on this computer."
                 if dedicated
-                else "Import a PDF from this computer, such as a mounted USB drive.",
+                else "Import PDFs from this computer, such as a mounted USB drive: browse for them, "
+                "or type a PDF's file name.",
                 classes="stats",
             )
             yield Input(placeholder="PDF file, such as /media/usb/SOP.pdf", id="import_path")
@@ -61,11 +64,13 @@ class ImportFileModal(ModalScreen[bool]):
             with Horizontal(classes="actions"):
                 if dedicated:
                     yield Button("From USB...", variant="primary", id="usb_import")
-                yield Button("Import File", id="import_file", variant="default" if dedicated else "primary")
+                else:
+                    yield Button("Browse...", variant="primary", id="browse")
+                yield Button("Import File", id="import_file")
                 yield Button("Cancel", id="cancel")
 
     def on_mount(self) -> None:
-        self.query_one("#usb_import" if system.is_dedicated() else "#import_path").focus()
+        self.query_one("#usb_import" if system.is_dedicated() else "#browse").focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -74,6 +79,18 @@ class ImportFileModal(ModalScreen[bool]):
             from arms.screens.system import UsbImportModal
 
             self.app.push_screen(UsbImportModal(self.folder), self._on_usb_result)
+        elif event.button.id == "browse":
+            from arms.screens.file_browser import BrowseModal
+
+            # From what's typed, if it's a folder, such as one pasted in.
+            text = self.query_one("#import_path", Input).value.strip()
+            try:
+                start = Path(text).expanduser().absolute() if text else None
+            except RuntimeError:  # ~ with no home
+                start = None
+            if start is not None and not start.is_dir():
+                start = start.parent if start.parent.is_dir() else None
+            self.app.push_screen(BrowseModal(self.folder, start), self._on_usb_result)
         else:
             self._import()
 

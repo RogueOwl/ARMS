@@ -431,13 +431,10 @@ def _save_to_usb(drive: UsbDrive, save: Callable[[Path], Path]) -> str:
 
 
 @dataclass
-class UsbEntry:
-    """A file or folder on a USB drive or phone, for browsing."""
+class UsbEntry(documents.Entry):
+    """A file or folder on a USB drive or phone. Its key is a path within the
+    drive, or storage/handle on a phone."""
 
-    key: str  # where it is on the drive or phone, for usb_folder()
-    name: str
-    is_folder: bool
-    size: int
     phone_entry: mtp.Entry | None = None
 
 
@@ -485,22 +482,16 @@ def usb_folder(drive: UsbDrive, folder: UsbEntry | None) -> list[UsbEntry]:
             raise CommandError(str(exc)) from None
     else:
         path = _on_drive(folder.key if folder else "")
-        entries = []
         try:
-            with os.scandir(path) as listing:
-                for item in listing:
-                    is_folder = item.is_dir(follow_symlinks=False)
-                    if is_folder or item.is_file(follow_symlinks=False):
-                        size = 0 if is_folder else item.stat(follow_symlinks=False).st_size
-                        key = (path / item.name).relative_to(USB_DIR.resolve()).as_posix()
-                        entries.append(UsbEntry(key, item.name, is_folder, size))
-        except OSError as exc:
-            raise CommandError(f"Could not open that folder: {exc.strerror or exc}") from None
-    entries = [
-        entry for entry in entries
-        if not entry.name.startswith(".") and (entry.is_folder or entry.name.lower().endswith(".pdf"))
-    ]  # fmt: skip
-    return sorted(entries, key=lambda entry: (not entry.is_folder, entry.name.casefold()))
+            listed = documents.list_folder(path, follow_links=False)
+        except documents.DocumentError:
+            raise CommandError("Could not open that folder. Is the drive still plugged in?") from None
+        root = USB_DIR.resolve()
+        entries = [
+            UsbEntry(Path(entry.key).relative_to(root).as_posix(), entry.name, entry.is_folder, entry.size)
+            for entry in listed
+        ]
+    return documents.folders_and_pdfs(entries)
 
 
 def _phone_entry(entry: mtp.Entry) -> UsbEntry:
@@ -522,21 +513,12 @@ def import_from_usb(drive: UsbDrive, files: list[UsbEntry], folder: Path) -> lis
         if drive.phone:
             with tempfile.TemporaryDirectory() as temp:
                 fetched = mtp.fetch_entries(drive.phone, [file.phone_entry for file in files], Path(temp))
-                return _import_all(list(zip(fetched, [file.name for file in files])), folder)
+                return documents.import_all(list(zip(fetched, [file.name for file in files])), folder)
         paths = [_on_drive(file.key) for file in files]
         # Anything else is gone since it was listed.
-        return _import_all([(path, path.name) for path in paths if path.is_file()], folder)
+        return documents.import_all([(path, path.name) for path in paths if path.is_file()], folder)
     except (mtp.MtpError, documents.DocumentError) as exc:
         raise CommandError(str(exc)) from None
-
-
-def _import_all(files: list[tuple[Path, str]], folder: Path) -> list[Path]:
-    """Import (file, name) pairs, or none of them if one won't do."""
-    if not files:
-        raise CommandError("Those PDFs aren't there any more. Choose Look Again.")
-    for path, name in files:
-        documents.check_file(path, name)
-    return [documents.import_file(path, folder, name) for path, name in files]
 
 
 def _mount(drive: UsbDrive) -> None:

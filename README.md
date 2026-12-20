@@ -347,15 +347,16 @@ all see the same records, once they're in the `arms` group (see "Data").
   the reverses behind them on the other. It needs a printer that prints on both
   sides; a saved PDF must be printed double-sided, flipping on the long edge.
 - **Documents** - other PDFs to print, such as SOPs and blank forms.
-  **Import...** copies a PDF from a file on this computer; on a dedicated
-  system, its **From USB...** opens a FAT32 or exFAT drive, or an Android
-  phone, to browse: Enter opens a folder, Backspace goes back up, and Space
-  ticks PDFs, in as many folders as you like. Keep the drive plugged in until
-  you import or cancel. **Rename...** and
-  **Delete** work on the highlighted one. They're kept in
-  `/opt/arms/documents` for every account to print, with the same print dialog
-  as the MAL (remembering **Double-sided**). They aren't part of the backups,
-  so keep the originals.
+  **Import...** copies a PDF from a file on this computer: type its name, or
+  use **Browse...** to look through folders, such as a USB drive you've
+  mounted. On a dedicated system, **From USB...** takes the place of
+  Browse... and opens a FAT32 or exFAT drive, or an Android phone, itself;
+  keep it plugged in until you import or cancel. In both, Enter opens a
+  folder, Backspace goes back up, and Space ticks PDFs, in as many folders as
+  you like. **Rename...** and **Delete** work on the highlighted document.
+  Documents are kept in `/opt/arms/documents` for every account to print, with
+  the same print dialog as the MAL (remembering **Double-sided**). They aren't
+  part of the backups, so keep the originals.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the
   network, or takes an IP address. Most network printers need no driver; for

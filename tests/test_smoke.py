@@ -3681,11 +3681,11 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
                 return str(app.screen.query_one("#system_error", Label).render())
 
             def rows():
-                table = app.screen.query_one("#usb_files", DataTable)
+                table = app.screen.query_one("#browse_files", DataTable)
                 return [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
 
             def where():
-                return str(app.screen.query_one("#usb_where", Label).render())
+                return str(app.screen.query_one("#browse_where", Label).render())
 
             async def open_dialog(drive):
                 await press("import_document")
@@ -3694,11 +3694,11 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
                 await settle()
 
             async def open_row(name):
-                app.screen.query_one("#usb_files", DataTable).move_cursor(row=rows().index(name))
+                app.screen.query_one("#browse_files", DataTable).move_cursor(row=rows().index(name))
                 await key("enter")
 
             async def tick(name):
-                app.screen.query_one("#usb_files", DataTable).move_cursor(row=rows().index(name))
+                app.screen.query_one("#browse_files", DataTable).move_cursor(row=rows().index(name))
                 await key("space")
 
             def import_label():
@@ -3715,7 +3715,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
             await press("usb_import")
             select = app.screen.query_one("#drive", Select)
             assert [value for _, value in select._options if isinstance(value, str)] == ["sdc1", "1-2:1.0"]
-            assert not app.screen.query_one("#usb_files").display
+            assert not app.screen.query_one("#browse_files").display
             select.value = "sdc1"
             await settle()
             _buttons_on_screen(app)
@@ -3733,7 +3733,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
             assert rows() == ["../  (up a folder)", "DA 2062.pdf"]
             assert import_label() == "Import (2)", "ticks in other folders count"
             await key("backspace")
-            table = app.screen.query_one("#usb_files", DataTable)
+            table = app.screen.query_one("#browse_files", DataTable)
             assert rows()[table.cursor_row] == "Old/", "back on the folder it came from"
             assert table.get_row_at(2)[0] == "*", "still ticked"
             await open_row("../  (up a folder)")
@@ -3786,7 +3786,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
             # Just the highlighted one; its odd name stays in the documents folder.
             await open_dialog("1-2:1.0")
             await open_row("Download/")
-            app.screen.query_one("#usb_files", DataTable).move_cursor(row=rows().index("x/../SOP.pdf"))
+            app.screen.query_one("#browse_files", DataTable).move_cursor(row=rows().index("x/../SOP.pdf"))
             await press("import_pdfs")
             assert (folder / "SOP-2.pdf").read_bytes() == _pdf("phone")
             assert screen.query_one("#documents_table", DataTable).row_count == 5
@@ -3827,4 +3827,125 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
             assert log()[-1] == "usb-unmount"
 
     with _redirected_banner_path(), _fake_system(tmp_path, monkeypatch):
+        asyncio.run(run())
+
+
+def test_browse_for_documents(monkeypatch, tmp_path):
+    """Import... > Browse... on a computer that isn't a dedicated system, on an
+    80x24 terminal."""
+    from arms.screens import file_browser
+
+    monkeypatch.delenv("ARMS_DEDICATED", raising=False)
+    source = tmp_path / "media" / "STICK"
+    (source / "Forms" / "Old").mkdir(parents=True)
+    (source / ".hidden").mkdir()
+    (source / "Locked").mkdir()
+    (source / "SOP.pdf").write_bytes(_pdf("sop"))
+    (source / "notes.txt").write_text("not listed")
+    (source / "fake.pdf").write_text("not really")
+    (source / "Forms" / "DA 2404.pdf").write_bytes(_pdf("2404"))
+    (source / "Forms" / "Old" / "DA 2062.pdf").write_bytes(_pdf("2062"))
+    (source / "Shortcut").symlink_to(source / "Forms")
+    (source / "broken.pdf").symlink_to(source / "missing.pdf")
+    # Never the developer's own /media.
+    monkeypatch.setattr(file_browser, "start_folder", lambda: source)
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        folder = tmp_path / "documents"
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def press(button_id):
+                await _press(app, pilot, button_id)
+                await pilot.pause()
+
+            async def key(*keys):
+                await pilot.press(*keys)
+                await pilot.pause()
+
+            def rows():
+                table = app.screen.query_one("#browse_files", DataTable)
+                return [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
+
+            def highlighted():
+                table = app.screen.query_one("#browse_files", DataTable)
+                return rows()[table.cursor_row]
+
+            def where():
+                return str(app.screen.query_one("#browse_where", Label).render())
+
+            def error():
+                return str(app.screen.query_one("#browse_error", Label).render())
+
+            async def go(name, *keys):
+                app.screen.query_one("#browse_files", DataTable).move_cursor(row=rows().index(name))
+                await key(*keys)
+
+            async def browse(typed=""):
+                await press("import_document")
+                app.screen.query_one("#import_path", Input).value = typed
+                await press("browse")
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            await press("documents")
+            screen = app.screen
+            await press("import_document")
+            assert app.focused.id == "browse" and not app.screen.query("#usb_import")
+            _buttons_on_screen(app)
+            await press("browse")
+            _buttons_on_screen(app)
+
+            # Folders first (a link to one too), then PDFs; no hidden or broken ones.
+            assert where() == str(source)
+            assert rows() == ["../  (up a folder)", "Forms/", "Locked/", "Shortcut/", "fake.pdf", "SOP.pdf"]
+            await go("SOP.pdf", "space")
+            await go("Forms/", "enter")
+            assert where() == str(source / "Forms")
+            await go("DA 2404.pdf", "space")
+            await go("Old/", "enter")
+            await go("DA 2062.pdf", "space")
+            await key("backspace")
+            assert highlighted() == "Old/"
+            await key("backspace")
+            assert where() == str(source) and highlighted() == "Forms/"
+            await key("backspace")
+            assert where() == str(source.parent) and highlighted() == "STICK/"
+            await go("STICK/", "enter")
+            if os.geteuid() != 0:  # root can open anything
+                (source / "Locked").chmod(0)
+                try:
+                    await go("Locked/", "enter")
+                    assert "Could not open" in error() and where() == str(source)
+                finally:
+                    (source / "Locked").chmod(0o755)
+            await go("fake.pdf", "space")
+            assert str(app.screen.query_one("#import_pdfs", Button).label) == "Import (4)"
+            await press("import_pdfs")
+            assert "fake.pdf isn't a PDF" in error() and not list(folder.iterdir()), "all or nothing"
+            await go("fake.pdf", "space")
+            await press("import_pdfs")
+            assert app.screen is screen, "closes both dialogs"
+            assert sorted(p.name for p in folder.iterdir()) == ["DA 2062.pdf", "DA 2404.pdf", "SOP.pdf"]
+
+            # From a typed file name: its folder, then the highlighted PDF.
+            await browse(str(source / "Forms" / "DA 2404.pdf"))
+            assert where() == str(source / "Forms")
+            await go("Old/")
+            await press("import_pdfs")
+            assert "Tick the PDFs" in error()
+            await go("DA 2404.pdf")
+            await press("import_pdfs")
+            assert app.screen is screen
+            assert (folder / "DA 2404-2.pdf").read_bytes() == _pdf("2404")
+
+            # Through a link; Cancel goes back to the Import dialog.
+            await browse(str(source / "Shortcut"))
+            assert where() == str(source / "Shortcut") and "DA 2404.pdf" in rows()
+            await press("cancel")
+            assert app.screen.query("#import_path")
+            await press("cancel")
+            assert app.screen is screen
+
+    with _redirected_banner_path():
         asyncio.run(run())
