@@ -1,7 +1,8 @@
 """Documents screen: other PDFs to print, such as SOPs and blank forms.
 
 They're imported from a file, or on dedicated systems from a USB drive or
-phone, and kept in arms.documents' folder for anyone to print later.
+phone, and kept in arms.documents' folder for anyone to print, rename or
+delete later.
 """
 
 from __future__ import annotations
@@ -38,25 +39,47 @@ class PrintDocumentModal(PrintModal):
 
 
 class ImportFileModal(ModalScreen[bool]):
+    """A file on this computer, or on dedicated systems, a USB drive or phone
+    (in a dialog of its own, like To USB... in the print dialog)."""
+
     def __init__(self, folder: Path) -> None:
         super().__init__()
         self.folder = folder
 
     def compose(self) -> ComposeResult:
+        dedicated = system.is_dedicated()  # elsewhere, ARMS may not open drives
         with VerticalScroll(classes="form-box"):
-            yield Static("Import a PDF from this computer, such as a mounted USB drive.", classes="stats")
+            yield Static(
+                "Import PDFs from a USB drive or phone, or a PDF from a file on this computer."
+                if dedicated
+                else "Import a PDF from this computer, such as a mounted USB drive.",
+                classes="stats",
+            )
             yield Input(placeholder="PDF file, such as /media/usb/SOP.pdf", id="import_path")
             # markup=False: shows file paths.
             yield Label("", id="import_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Import", variant="primary", id="import_file")
+                if dedicated:
+                    yield Button("From USB...", variant="primary", id="usb_import")
+                yield Button("Import File", id="import_file", variant="default" if dedicated else "primary")
                 yield Button("Cancel", id="cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#usb_import" if system.is_dedicated() else "#import_path").focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
             self.dismiss(False)
+        elif event.button.id == "usb_import":
+            from arms.screens.system import UsbImportModal
+
+            self.app.push_screen(UsbImportModal(self.folder), self._on_usb_result)
         else:
             self._import()
+
+    def _on_usb_result(self, imported: bool | None) -> None:
+        if imported:
+            self.dismiss(True)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._import()
@@ -76,6 +99,46 @@ class ImportFileModal(ModalScreen[bool]):
         self.dismiss(True)
 
 
+class RenameDocumentModal(ModalScreen["Path | None"]):
+    """Dismisses with where the document is now, or None if it wasn't renamed."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self.path = path
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="form-box"):
+            yield Static(f"Rename {escape(self.path.name)} to:", classes="stats")
+            yield Input(self.path.stem, placeholder="New name", id="new_name")
+            # markup=False: shows file names.
+            yield Label("", id="rename_error", classes="error", markup=False)
+            with Horizontal(classes="actions"):
+                yield Button("Rename", variant="primary", id="rename")
+                yield Button("Cancel", id="cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#new_name", Input).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(None)
+        else:
+            self._rename()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._rename()
+
+    def _rename(self) -> None:
+        try:
+            path = documents.rename(self.path, self.query_one("#new_name", Input).value)
+        except documents.DocumentError as exc:
+            self.query_one("#rename_error", Label).update(str(exc))
+            return
+        if path != self.path:
+            self.app.notify(f"Renamed to {path.name}.", markup=False)
+        self.dismiss(path)
+
+
 class DocumentsScreen(Screen):
     BINDINGS = [("escape", "go_back", "Back")]
 
@@ -93,9 +156,10 @@ class DocumentsScreen(Screen):
             yield Label("", id="documents_error", classes="error", markup=False)
             with Horizontal(classes="actions compact"):
                 yield Button("Print...", id="print_document", variant="primary")
+                # From USB... is in the Import dialog: one more button here
+                # wouldn't fit across 80 columns.
+                yield Button("Rename...", id="rename_document")
                 yield Button("Import...", id="import_document")
-                if system.is_dedicated():  # elsewhere, ARMS may not open drives
-                    yield Button("From USB...", id="usb_import")
                 yield Button("Delete", id="delete_document", variant="error")
                 yield Button("Back", id="back")
         yield Footer()
@@ -112,7 +176,12 @@ class DocumentsScreen(Screen):
     def _folder(self) -> Path:
         return documents.documents_dir(self.app.db_path)
 
-    def _reload(self) -> None:
+    def _reload(self, follow: str | None = None) -> None:
+        """Keeps the cursor on the same document (or on `follow`), as reloading
+        may move it to another row."""
+        table = self.query_one("#documents_table", SortableDataTable)
+        if follow is None and table.row_count:
+            follow = table.coordinate_to_cell_key(Coordinate(table.cursor_row, 0)).row_key.value
         rows = []
         for path in documents.list_documents(self._folder()):
             try:
@@ -125,7 +194,10 @@ class DocumentsScreen(Screen):
                 f"{datetime.fromtimestamp(info.st_mtime):%Y-%m-%d}",
             )
             rows.append((cells, path.name, path.name))
-        self.query_one("#documents_table", SortableDataTable).load_rows(rows)
+        table.load_rows(rows)
+        keys = [table.coordinate_to_cell_key(Coordinate(row, 0)).row_key.value for row in range(table.row_count)]
+        if follow in keys:
+            table.move_cursor(row=keys.index(follow))
 
     def _selected(self) -> Path | None:
         table = self.query_one("#documents_table", SortableDataTable)
@@ -141,18 +213,15 @@ class DocumentsScreen(Screen):
         error.update("")
         if button_id == "back":
             self.app.pop_screen()
-        elif button_id in ("import_document", "usb_import"):
+        elif button_id == "import_document":
             try:
                 folder = documents.make_documents_dir(self.app.db_path)
             except OSError as exc:
                 error.update(f"Could not make the documents folder: {exc.strerror or exc}")
                 return
-            if button_id == "import_document":
-                self.app.push_screen(ImportFileModal(folder))
-            else:
-                from arms.screens.system import UsbImportModal
-
-                self.app.push_screen(UsbImportModal(folder))
+            self.app.push_screen(ImportFileModal(folder))
+        elif button_id == "rename_document" and (path := self._selected()):
+            self.app.push_screen(RenameDocumentModal(path), self._on_renamed)
         elif button_id == "print_document" and (path := self._selected()):
             try:
                 data = documents.read(path)
@@ -166,6 +235,10 @@ class DocumentsScreen(Screen):
                 ConfirmModal(f"Delete {escape(path.name)}? It can't be printed from ARMS again.", "Delete"),
                 lambda confirmed: self._delete(path) if confirmed else None,
             )
+
+    def _on_renamed(self, path: Path | None) -> None:
+        if path is not None:
+            self._reload(follow=path.name)  # stay on it, wherever its new name sorts
 
     def _delete(self, path: Path) -> None:
         try:

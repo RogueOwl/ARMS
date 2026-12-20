@@ -7,6 +7,8 @@ database, so that the daily backups stay small; they aren't backed up.
 
 from __future__ import annotations
 
+import errno
+import os
 import re
 from pathlib import Path
 
@@ -127,3 +129,37 @@ def delete(path: Path) -> None:
         path.unlink(missing_ok=True)
     except OSError as exc:
         raise DocumentError(f"Could not delete {path.name}: {exc.strerror or exc}") from None
+
+
+def rename(path: Path, new_name: str) -> Path:
+    """Give a document another name, never one that's taken. Returns where it is now."""
+    # Slashes are part of the name typed here, not folders.
+    if not re.sub(r"\.pdf$", "", new_name.strip(), flags=re.IGNORECASE).strip(" ."):
+        raise DocumentError("Enter a name.")
+    target = path.with_name(safe_name(re.sub(r"[/\\]", "-", new_name)))
+    if target.name == path.name:
+        return path
+    if not path.is_file():
+        raise DocumentError(f"{path.name} isn't there any more. Someone may have deleted it.")
+    try:
+        try:
+            os.link(path, target)  # unlike a rename, never replaces an existing file
+        except FileExistsError:
+            if target.name.casefold() != path.name.casefold() or not os.path.samefile(path, target):
+                raise
+            path.rename(target)  # only the case changed, on a folder that ignores it
+            return target
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK):
+                raise
+            # A file system without hard links, such as one given with --db-path.
+            if target.exists():
+                raise FileExistsError from None
+            path.rename(target)
+            return target
+        path.unlink()
+    except FileExistsError:
+        raise DocumentError(f"There's already a document named {target.name}.") from None
+    except OSError as exc:
+        raise DocumentError(f"Could not rename {path.name}: {exc.strerror or exc}") from None
+    return target

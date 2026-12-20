@@ -103,7 +103,7 @@ address, clock, disk space and versions, and has:
   Both can also save to an **Android phone** or tablet connected by USB: unlock
   it, tap its USB notification, choose *File transfer*, then choose **Look
   Again** in ARMS. Files go in the phone's Download folder.
-  **From USB...** on the Documents screen imports PDFs to print, the same way.
+  **Import...** on the Documents screen imports PDFs to print, the same way.
 - **Updates** (administrators only) installs one of:
   - *Linux updates*, from the internet. Not on Arch, where a new Python version
     can stop ARMS until its package is rebuilt; update that from a Linux login.
@@ -348,8 +348,9 @@ all see the same records, once they're in the `arms` group (see "Data").
   sides; a saved PDF must be printed double-sided, flipping on the long edge.
 - **Documents** - other PDFs to print, such as SOPs and blank forms.
   **Import...** copies a PDF from a file on this computer; on a dedicated
-  system, **From USB...** lists the PDFs on a FAT32 or exFAT drive, or in an
-  Android phone's Download folder, to tick and import. They're kept in
+  system, its **From USB...** lists the PDFs on a FAT32 or exFAT drive, or in an
+  Android phone's Download folder, to tick and import. **Rename...** and
+  **Delete** work on the highlighted one. They're kept in
   `/opt/arms/documents` for every account to print, with the same print dialog
   as the MAL (remembering **Double-sided**). They aren't part of the backups,
   so keep the originals.

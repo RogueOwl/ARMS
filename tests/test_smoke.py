@@ -3534,13 +3534,13 @@ def test_documents(monkeypatch, tmp_path):
             await pilot.pause()
             await press("documents")
             screen = app.screen
-            assert not screen.query("#usb_import"), "only dedicated systems open drives"
             _buttons_on_screen(app)
             await press("print_document")
             assert "Import one first" in error("documents_error")
 
             async def import_file(path, expect_error=""):
                 await press("import_document")
+                assert not app.screen.query("#usb_import"), "only dedicated systems open drives"
                 _buttons_on_screen(app)
                 app.screen.query_one("#import_path", Input).value = str(path)
                 await press("import_file")
@@ -3576,9 +3576,37 @@ def test_documents(monkeypatch, tmp_path):
             assert "isn't there any more" in error("documents_error")
             assert table.row_count == 1
 
+            # Renaming: never onto another document, and the cursor stays on it.
+            (folder / "Other.pdf").write_bytes(_pdf("other"))
+            await press("rename_document")
+            assert app.screen.query_one("#new_name", Input).value == "SOP-2"
+
+            async def rename(name, expect_error=""):
+                app.screen.query_one("#new_name", Input).value = name
+                await press("rename")
+                if expect_error:
+                    assert expect_error in error("rename_error")
+                else:
+                    assert app.screen is screen
+
+            await rename("  .pdf ", "Enter a name")
+            await rename("Other", "already a document named Other.pdf")
+            await rename("Range/Qual SOP")
+            assert sorted(p.name for p in folder.iterdir()) == ["Other.pdf", "Range-Qual SOP.pdf"]
+            assert (folder / "Range-Qual SOP.pdf").read_bytes() == _pdf("sop")
+            assert table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value == "Range-Qual SOP.pdf"
+            await press("rename_document")
+            await rename("range-qual sop.PDF")  # only the case
+            assert sorted(p.name for p in folder.iterdir()) == ["Other.pdf", "range-qual sop.pdf"]
+            await press("rename_document")
+            await press("cancel")
+            assert app.screen is screen
+            (folder / "Other.pdf").unlink()
+            await pilot.pause()
+
             await press("delete_document")
             await press("cancel")
-            assert (folder / "SOP-2.pdf").exists()
+            assert (folder / "range-qual sop.pdf").exists()
             await press("delete_document")
             await press("confirm")
             assert not list(folder.iterdir()) and table.row_count == 0
@@ -3636,6 +3664,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
             await press("documents")
             screen = app.screen
             _buttons_on_screen(app)
+            await press("import_document")
             await press("usb_import")
             dialog = app.screen
             select = dialog.query_one("#drive", Select)
@@ -3664,6 +3693,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
 
             # Just the highlighted one, from the phone.
             phone.files.update({"orders.pdf": _pdf("orders"), "photo.jpg": b"jpg", "../SOP.pdf": _pdf("phone")})
+            await press("import_document")
             await press("usb_import")
             app.screen.query_one("#drive", Select).value = "1-2:1.0"
             await settle()
@@ -3673,6 +3703,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
             await press("import_pdfs")
             assert app.screen is screen
             assert (folder / "orders.pdf").read_bytes() == _pdf("orders")
+            await press("import_document")
             await press("usb_import")
             app.screen.query_one("#drive", Select).value = "1-2:1.0"
             await settle()
@@ -3683,6 +3714,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
 
             # A phone with no PDFs, and one that's locked.
             phone.files.clear()
+            await press("import_document")
             await press("usb_import")
             app.screen.query_one("#drive", Select).value = "1-2:1.0"
             await settle()
@@ -3692,6 +3724,8 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
             app.screen.query_one("#drive", Select).value = "1-2:1.0"
             await settle()
             assert "Unlock the phone" in error()
+            await press("cancel")
+            assert app.screen.query("#import_path"), "back in the Import dialog"
             await press("cancel")
             assert app.screen is screen
 
