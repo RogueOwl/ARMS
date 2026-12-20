@@ -1,0 +1,180 @@
+"""Documents screen: other PDFs to print, such as SOPs and blank forms.
+
+They're imported from a file, or on dedicated systems from a USB drive or
+phone, and kept in arms.documents' folder for anyone to print later.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from rich.markup import escape
+
+from textual.app import ComposeResult
+from textual.coordinate import Coordinate
+from textual.containers import Horizontal, VerticalScroll
+from textual.screen import ModalScreen, Screen
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
+
+from arms import documents, system
+from arms.screens.armorers import ConfirmModal
+from arms.screens.print_modal import PrintModal
+from arms.sortable import FilterInput, SortableDataTable
+
+
+class PrintDocumentModal(PrintModal):
+    double_sided_setting = "document_double_sided"
+
+    def __init__(self, path: Path, data: bytes) -> None:
+        super().__init__()
+        self.data = data
+        self.heading = f"Print {escape(path.name)}"  # shown as markup
+        self.job_title = path.name
+        self.short_name = path.stem
+
+    def build_pdf(self) -> bytes:
+        return self.data
+
+
+class ImportFileModal(ModalScreen[bool]):
+    def __init__(self, folder: Path) -> None:
+        super().__init__()
+        self.folder = folder
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="form-box"):
+            yield Static("Import a PDF from this computer, such as a mounted USB drive.", classes="stats")
+            yield Input(placeholder="PDF file, such as /media/usb/SOP.pdf", id="import_path")
+            # markup=False: shows file paths.
+            yield Label("", id="import_error", classes="error", markup=False)
+            with Horizontal(classes="actions"):
+                yield Button("Import", variant="primary", id="import_file")
+                yield Button("Cancel", id="cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(False)
+        else:
+            self._import()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._import()
+
+    def _import(self) -> None:
+        error = self.query_one("#import_error", Label)
+        text = self.query_one("#import_path", Input).value.strip()
+        if not text:
+            error.update("Enter the PDF's file name.")
+            return
+        try:
+            path = documents.import_file(Path(text).expanduser().absolute(), self.folder)
+        except (documents.DocumentError, RuntimeError) as exc:  # RuntimeError: ~ with no home
+            error.update(str(exc))
+            return
+        self.app.notify(f"Imported {path.name}.", markup=False)
+        self.dismiss(True)
+
+
+class DocumentsScreen(Screen):
+    BINDINGS = [("escape", "go_back", "Back")]
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with VerticalScroll(classes="panel"):
+            yield Static(
+                "Other PDFs to print, such as SOPs and blank forms. Everyone using ARMS on this "
+                "computer sees them. They aren't part of the backups.",
+                classes="stats",
+            )
+            yield FilterInput("documents_table", "Filter by name...")
+            yield SortableDataTable(id="documents_table", cursor_type="row")
+            # markup=False: shows file names.
+            yield Label("", id="documents_error", classes="error", markup=False)
+            with Horizontal(classes="actions compact"):
+                yield Button("Print...", id="print_document", variant="primary")
+                yield Button("Import...", id="import_document")
+                if system.is_dedicated():  # elsewhere, ARMS may not open drives
+                    yield Button("From USB...", id="usb_import")
+                yield Button("Delete", id="delete_document", variant="error")
+                yield Button("Back", id="back")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one("#documents_table", DataTable).add_columns("Name", "Size", "Added")
+        self._reload()
+        table = self.query_one("#documents_table", DataTable)
+        (table if table.row_count else self.query_one("#import_document")).focus()
+
+    def on_screen_resume(self) -> None:
+        self._reload()  # someone else may have changed them meanwhile
+
+    def _folder(self) -> Path:
+        return documents.documents_dir(self.app.db_path)
+
+    def _reload(self) -> None:
+        rows = []
+        for path in documents.list_documents(self._folder()):
+            try:
+                info = path.stat()
+            except OSError:
+                continue  # deleted since it was listed
+            cells = (
+                escape(path.name),
+                f"{max(info.st_size / 1024, 1):,.0f} KB",
+                f"{datetime.fromtimestamp(info.st_mtime):%Y-%m-%d}",
+            )
+            rows.append((cells, path.name, path.name))
+        self.query_one("#documents_table", SortableDataTable).load_rows(rows)
+
+    def _selected(self) -> Path | None:
+        table = self.query_one("#documents_table", SortableDataTable)
+        if not table.row_count:
+            self.query_one("#documents_error", Label).update("There's no document here. Import one first.")
+            return None
+        key = table.coordinate_to_cell_key(Coordinate(table.cursor_row, 0)).row_key.value
+        return self._folder() / key
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        button_id = event.button.id
+        error = self.query_one("#documents_error", Label)
+        error.update("")
+        if button_id == "back":
+            self.app.pop_screen()
+        elif button_id in ("import_document", "usb_import"):
+            try:
+                folder = documents.make_documents_dir(self.app.db_path)
+            except OSError as exc:
+                error.update(f"Could not make the documents folder: {exc.strerror or exc}")
+                return
+            if button_id == "import_document":
+                self.app.push_screen(ImportFileModal(folder))
+            else:
+                from arms.screens.system import UsbImportModal
+
+                self.app.push_screen(UsbImportModal(folder))
+        elif button_id == "print_document" and (path := self._selected()):
+            try:
+                data = documents.read(path)
+            except documents.DocumentError as exc:
+                error.update(str(exc))
+                self._reload()
+                return
+            self.app.push_screen(PrintDocumentModal(path, data))
+        elif button_id == "delete_document" and (path := self._selected()):
+            self.app.push_screen(
+                ConfirmModal(f"Delete {escape(path.name)}? It can't be printed from ARMS again.", "Delete"),
+                lambda confirmed: self._delete(path) if confirmed else None,
+            )
+
+    def _delete(self, path: Path) -> None:
+        try:
+            documents.delete(path)
+        except documents.DocumentError as exc:
+            self.query_one("#documents_error", Label).update(str(exc))
+            return
+        self.app.notify(f"Deleted {path.name}.", markup=False)
+        self._reload()
+
+    def action_go_back(self) -> None:
+        self.app.pop_screen()

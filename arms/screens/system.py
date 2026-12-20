@@ -21,6 +21,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Opt
 
 from arms import system
 from arms.screens.armorers import ConfirmModal
+from arms.selectable import CheckableDataTable, show_count
 from arms.sortable import SortableDataTable
 
 _MAX_SUGGESTIONS = 50
@@ -323,6 +324,110 @@ class UsbPdfModal(_UsbSaveModal):
 
     def save(self, drive: system.UsbDrive) -> str:
         return system.save_pdf_to_usb(self.data, self.stem, drive)
+
+
+class UsbImportModal(_SystemActions, ModalScreen[bool]):
+    """Imports PDFs from a USB drive or an Android phone's Download folder
+    into the documents folder. Picking a drive lists its PDFs; the ticked ones,
+    or the highlighted one, are imported."""
+
+    def __init__(self, folder) -> None:
+        super().__init__()
+        self.folder = folder
+        self._drives: dict[str, system.UsbDrive] = {}
+        self._names: list[str] = []
+        self._listed: system.UsbDrive | None = None
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="form-box tight"):
+            yield Static(
+                "Import PDFs from a USB drive, or from an Android phone's Download folder: unlock "
+                "it and choose File transfer in its USB notification, then Look Again.",
+                classes="stats",
+                markup=False,
+            )
+            yield Select([], id="drive", prompt="No USB drive or phone found")
+            yield CheckableDataTable(id="usb_pdfs", cursor_type="row")
+            yield Label("", id="system_error", classes="error", markup=False)
+            with Horizontal(classes="actions"):
+                yield Button("Import", variant="primary", id="import_pdfs")
+                yield Button("Look Again", id="look_again")
+                yield Button("Cancel", id="cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#usb_pdfs", DataTable).add_columns("Sel", "PDF")
+        self.query_one("#usb_pdfs").display = False
+        self.run_worker(self._load(), group="usb", exclusive=True)
+
+    async def _load(self) -> None:
+        self._show_pdfs(None, [])
+        worked, drives = await self._perform("", system.usb_drives_and_phones)
+        if not worked:
+            return
+        self._drives = {drive.name: drive for drive in drives}
+        select = self.query_one("#drive", Select)
+        select.prompt = "Select a USB drive or phone" if drives else "No USB drive or phone found"
+        with self.prevent(Select.Changed):
+            select.set_options([(Text(drive.label), drive.name) for drive in drives])
+        if len(drives) == 1:
+            select.value = drives[0].name  # lists its PDFs, through on_select_changed
+        else:
+            self.query_one("#drive" if drives else "#look_again").focus()
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        self._show_pdfs(None, [])
+        if not event.select.is_blank():
+            self.run_worker(self._list(self._drives[event.value]), group="usb", exclusive=True)
+
+    async def _list(self, drive: system.UsbDrive) -> None:
+        worked, names = await self._perform("Looking for PDFs...", system.usb_pdfs, drive)
+        if not worked:
+            return
+        self._show_pdfs(drive, names)
+        if not names:
+            where = "in the phone's Download folder" if drive.phone else "on that drive"
+            self._set_error(f"There are no PDFs {where}.")
+
+    def _show_pdfs(self, drive: system.UsbDrive | None, names: list[str]) -> None:
+        self._listed, self._names = drive, names
+        table = self.query_one("#usb_pdfs", CheckableDataTable)
+        table.checked = set()
+        table.load_rows([(("", escape(name)), str(index), name) for index, name in enumerate(names)])
+        table.display = bool(names)
+        if names:
+            table.focus()
+
+    def on_checkable_data_table_checked_changed(self, event: CheckableDataTable.CheckedChanged) -> None:
+        show_count(self.query_one("#import_pdfs", Button), "Import", len(event.data_table.checked))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "cancel":
+            self.dismiss(False)
+        elif event.button.id == "look_again":
+            self.run_worker(self._load(), group="usb", exclusive=True)
+        elif event.button.id == "import_pdfs":
+            if self._listed is None or not self._names:
+                self._set_error("Plug in a USB drive or phone with PDFs on it, then choose Look Again.")
+                return
+            table = self.query_one("#usb_pdfs", CheckableDataTable)
+            names = [self._names[index] for index in table.selected_ids()]
+            # Not exclusive: nothing may cancel it halfway.
+            self.run_worker(self._import(self._listed, names))
+
+    def _set_busy(self, busy: bool) -> None:
+        super()._set_busy(busy)
+        self.query_one("#drive", Select).disabled = busy
+
+    async def _import(self, drive: system.UsbDrive, names: list[str]) -> None:
+        worked, imported = await self._perform(
+            "Importing. Don't unplug it yet...", system.import_from_usb, drive, names, self.folder
+        )
+        if worked:
+            count = len(imported)
+            self.app.notify(
+                f"Imported {count} PDF{'s' if count != 1 else ''}. You can unplug it now.", timeout=15
+            )
+            self.dismiss(True)
 
 
 class UpdateModal(_SystemActions, ModalScreen[None]):

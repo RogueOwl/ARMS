@@ -23,7 +23,7 @@ from datetime import datetime
 from importlib import metadata
 from pathlib import Path
 
-from arms import backup, mtp
+from arms import backup, documents, mtp
 
 USB_DIR = Path("/run/arms-usb")  # also in packaging/arms-dedicated
 UPDATE_LOG = Path("/run/arms-update.log")  # this too
@@ -416,9 +416,7 @@ def _save_to_usb(drive: UsbDrive, save: Callable[[Path], Path]) -> str:
     """save() gets a folder, and returns the file it made there."""
     if drive.phone:
         return _save_to_phone(drive.phone, save)
-    if drive.format not in ("vfat", "exfat"):
-        raise CommandError("That drive can't be used. Format it as FAT32 or exFAT on another computer first.")
-    _as_root("usb-mount", drive.name, timeout=60)
+    _mount(drive)
     try:
         path = save(USB_DIR)
     except (backup.BackupError, CommandError) as exc:
@@ -430,6 +428,78 @@ def _save_to_usb(drive: UsbDrive, save: Callable[[Path], Path]) -> str:
     # Waits until everything is really written, which can take a while.
     _as_root("usb-unmount", timeout=300)
     return path.name
+
+
+_MAX_LISTED = 500  # PDFs on one drive
+_MAX_DEPTH = 4  # folders down
+
+
+def usb_pdfs(drive: UsbDrive) -> list[str]:
+    """The PDFs on a drive, as paths within it, or in a phone's Download
+    folder. The drive can be unplugged afterwards."""
+    if drive.phone:
+        _as_root("phone-access")
+        try:
+            return sorted(mtp.list_files(drive.phone, "*.pdf"), key=str.casefold)
+        except mtp.MtpError as exc:
+            raise CommandError(str(exc)) from None
+    _mount(drive)
+    try:
+        return _find_pdfs(USB_DIR)
+    finally:
+        _as_root("usb-unmount", timeout=300)
+
+
+def _find_pdfs(root: Path) -> list[str]:
+    found = []
+    for folder, subfolders, files in os.walk(root):
+        depth = len(Path(folder).relative_to(root).parts)
+        # Hidden folders hold other systems' clutter, such as .Trashes.
+        subfolders[:] = [] if depth >= _MAX_DEPTH else sorted(f for f in subfolders if not f.startswith("."))
+        for name in files:
+            if name.lower().endswith(".pdf") and not name.startswith("."):
+                found.append(str((Path(folder) / name).relative_to(root)))
+                if len(found) >= _MAX_LISTED:
+                    return sorted(found, key=str.casefold)
+    return sorted(found, key=str.casefold)
+
+
+def import_from_usb(drive: UsbDrive, names: list[str], folder: Path) -> list[Path]:
+    """Import these PDFs, as listed by usb_pdfs(), into the documents folder.
+    Returns the new files. The drive can be unplugged afterwards."""
+    if drive.phone:
+        _as_root("phone-access")
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                fetched = mtp.fetch_named(drive.phone, names, Path(temp))
+                return _import_all([(fetched[name], name) for name in names if name in fetched], folder)
+        except (mtp.MtpError, documents.DocumentError) as exc:
+            raise CommandError(str(exc)) from None
+    _mount(drive)
+    try:
+        root = USB_DIR.resolve()
+        paths = [(USB_DIR / name).resolve() for name in names]
+        # Anything else is gone since it was listed.
+        return _import_all([(path, path.name) for path in paths if path.is_relative_to(root) and path.is_file()], folder)
+    except documents.DocumentError as exc:
+        raise CommandError(str(exc)) from None
+    finally:
+        _as_root("usb-unmount", timeout=300)
+
+
+def _import_all(files: list[tuple[Path, str]], folder: Path) -> list[Path]:
+    """Import (file, name) pairs, or none of them if one won't do."""
+    if not files:
+        raise CommandError("Those PDFs aren't there any more. Choose Look Again.")
+    for path, name in files:
+        documents.check_file(path, name)
+    return [documents.import_file(path, folder, name) for path, name in files]
+
+
+def _mount(drive: UsbDrive) -> None:
+    if drive.format not in ("vfat", "exfat"):
+        raise CommandError("That drive can't be used. Format it as FAT32 or exFAT on another computer first.")
+    _as_root("usb-mount", drive.name, timeout=60)
 
 
 def _save_to_phone(phone: mtp.Phone, save: Callable[[Path], Path]) -> str:

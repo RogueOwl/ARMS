@@ -133,7 +133,7 @@ Input.filter {
     max-height: 8;
 }
 
-#extra_items {
+#extra_items, #usb_pdfs {
     max-height: 6;
 }
 

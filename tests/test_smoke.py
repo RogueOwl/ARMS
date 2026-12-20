@@ -33,6 +33,7 @@ from arms import system as _system
 from arms.app import ArmsApp
 from arms.screens.login import LoginScreen
 from arms.screens.optics import AssignOpticModal
+from arms.selectable import CheckableDataTable
 
 
 @contextlib.contextmanager
@@ -1445,14 +1446,15 @@ async def _run_dashboard_arrow_key_navigation():
             expected = [
                 ("right", "signout"),
                 ("down", "mal"),
-                ("down", "armorers"),
+                ("down", "documents"),
+                ("right", "armorers"),
+                ("right", "branding"),
                 ("down", "logout"),     # short last row: lands on its last button
                 ("down", "logout"),     # already on last row: no-op
                 ("left", "backups"),
-                ("up", "weapon_cards"),
+                ("up", "documents"),
                 ("right", "armorers"),
-                ("up", "mal"),
-                ("right", "personnel"),
+                ("up", "personnel"),
                 ("right", "hand_receipts"),
                 ("up", "maintenance"),
                 ("up", "maintenance"),  # top row: no-op
@@ -3494,4 +3496,204 @@ def test_logs_out_when_idle(monkeypatch, tmp_path):
             assert not app.screen.query_one("#idle_row").display
 
     with _redirected_banner_path():
+        asyncio.run(run())
+
+
+def _pdf(text: str) -> bytes:
+    return b"%PDF-1.4\n% " + text.encode() + b"\n%%EOF\n"
+
+
+def _buttons_on_screen(app):
+    for button in app.screen.query(Button):
+        if button.display:
+            assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+
+
+def test_documents(monkeypatch, tmp_path):
+    """Import, print and delete other PDFs, on an 80x24 terminal."""
+    monkeypatch.delenv("ARMS_DEDICATED", raising=False)
+    (tmp_path / "cups").mkdir()
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "SOP.pdf").write_bytes(_pdf("sop"))
+    (source / "notes.txt").write_text("not a PDF")
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def press(button_id):
+                await _press(app, pilot, button_id)
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            def error(label_id):
+                return str(app.screen.query_one(f"#{label_id}", Label).render())
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            await press("documents")
+            screen = app.screen
+            assert not screen.query("#usb_import"), "only dedicated systems open drives"
+            _buttons_on_screen(app)
+            await press("print_document")
+            assert "Import one first" in error("documents_error")
+
+            async def import_file(path, expect_error=""):
+                await press("import_document")
+                _buttons_on_screen(app)
+                app.screen.query_one("#import_path", Input).value = str(path)
+                await press("import_file")
+                if expect_error:
+                    assert expect_error in error("import_error")
+                    await press("cancel")
+                assert app.screen is screen
+
+            await import_file(source / "notes.txt", "isn't a PDF")
+            await import_file(source / "missing.pdf", "There's no file")
+            await import_file(source, "is a folder")
+            await import_file(source / "SOP.pdf")
+            await import_file(source / "SOP.pdf")  # a second copy, not a replaced one
+            folder = tmp_path / "documents"
+            assert sorted(p.name for p in folder.iterdir()) == ["SOP-2.pdf", "SOP.pdf"]
+            table = screen.query_one("#documents_table", DataTable)
+            assert table.row_count == 2
+
+            # Printed as it is, with the remembered double-sided setting.
+            table.move_cursor(row=[k.value for k in table.rows].index("SOP.pdf"))
+            await press("print_document")
+            _buttons_on_screen(app)
+            assert app.screen.query_one("#pdf_path", Input).value.endswith(f"SOP-{_db.now_str()}.pdf")
+            await press("print")
+            assert app.screen is screen
+            assert (tmp_path / "cups" / "job.pdf").read_bytes() == _pdf("sop")
+            assert "sides=one-sided" in (tmp_path / "cups" / "args").read_text()
+
+            # Someone else deleted it meanwhile.
+            (folder / "SOP.pdf").unlink()
+            table.move_cursor(row=[k.value for k in table.rows].index("SOP.pdf"))
+            await press("print_document")
+            assert "isn't there any more" in error("documents_error")
+            assert table.row_count == 1
+
+            await press("delete_document")
+            await press("cancel")
+            assert (folder / "SOP-2.pdf").exists()
+            await press("delete_document")
+            await press("confirm")
+            assert not list(folder.iterdir()) and table.row_count == 0
+
+    with _redirected_banner_path(), _fake_cups(tmp_path / "cups"):
+        asyncio.run(run())
+
+
+def test_document_names():
+    from arms import documents
+
+    assert documents.safe_name("../../etc/passwd") == "passwd.pdf"
+    assert documents.safe_name("a\\b\x1b[31m.PDF") == "b-[31m.pdf"
+    assert documents.safe_name(".hidden.pdf") == "hidden.pdf"
+    assert documents.safe_name("...") == "document.pdf"
+
+
+def test_import_documents_from_usb(monkeypatch, tmp_path):
+    """From a drive and from a phone, on an 80x24 terminal."""
+    usb = tmp_path / "usb"
+
+    async def run():
+        phone = _FakePhone(tmp_path / "phones", monkeypatch)
+        (usb / "Forms" / "deep" / "er" / "still" / "too").mkdir(parents=True)
+        (usb / ".Trashes").mkdir()
+        (usb / "SOP.PDF").write_bytes(_pdf("sop"))
+        (usb / "Forms" / "DA 2404.pdf").write_bytes(_pdf("2404"))
+        (usb / "Forms" / "deep" / "er" / "still" / "too" / "lost.pdf").write_bytes(_pdf("lost"))
+        (usb / ".Trashes" / "old.pdf").write_bytes(_pdf("old"))
+        (usb / "zz fake.pdf").write_text("not really")
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        folder = tmp_path / "documents"
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def settle():
+                for _ in range(3):
+                    await pilot.pause()
+                    await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            async def press(button_id):
+                await _press(app, pilot, button_id)
+                await settle()
+
+            def log():
+                return (tmp_path / "log").read_text().replace("run: -n /usr/bin/arms-dedicated ", "").splitlines()
+
+            def error():
+                return str(app.screen.query_one("#system_error", Label).render())
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            assert len(app.screen.query(".menu-grid Button")) == 16, "the most that fit"
+            _buttons_on_screen(app)
+            await press("documents")
+            screen = app.screen
+            _buttons_on_screen(app)
+            await press("usb_import")
+            dialog = app.screen
+            select = dialog.query_one("#drive", Select)
+            assert [value for _, value in select._options if isinstance(value, str)] == ["sdc1", "1-2:1.0"]
+            select.value = "sdc1"
+            await settle()
+            _buttons_on_screen(app)
+            table = dialog.query_one("#usb_pdfs", CheckableDataTable)
+            listed = [table.get_row_at(i)[1] for i in range(table.row_count)]
+            assert listed == ["Forms/DA 2404.pdf", "SOP.PDF", "zz fake.pdf"]
+            assert log()[-2:] == ["usb-mount sdc1", "usb-unmount"]
+
+            # Not a PDF after all: nothing is imported, and the drive is released.
+            table.focus()
+            await pilot.press("ctrl+a")
+            assert str(dialog.query_one("#import_pdfs", Button).label) == "Import (3)"
+            await press("import_pdfs")
+            assert "zz fake.pdf isn't a PDF" in error() and log()[-1] == "usb-unmount"
+            assert app.screen is dialog and not list(folder.iterdir()), "all or nothing"
+            table.set_checked({"0", "1"})
+            await press("import_pdfs")
+            assert app.screen is screen
+            assert sorted(p.name for p in folder.iterdir()) == ["DA 2404.pdf", "SOP.pdf"]
+            assert (folder / "SOP.pdf").read_bytes() == _pdf("sop")
+            assert log()[-2:] == ["usb-mount sdc1", "usb-unmount"]
+
+            # Just the highlighted one, from the phone.
+            phone.files.update({"orders.pdf": _pdf("orders"), "photo.jpg": b"jpg", "../SOP.pdf": _pdf("phone")})
+            await press("usb_import")
+            app.screen.query_one("#drive", Select).value = "1-2:1.0"
+            await settle()
+            table = app.screen.query_one("#usb_pdfs", CheckableDataTable)
+            assert [table.get_row_at(i)[1] for i in range(table.row_count)] == ["../SOP.pdf", "orders.pdf"]
+            table.move_cursor(row=1)
+            await press("import_pdfs")
+            assert app.screen is screen
+            assert (folder / "orders.pdf").read_bytes() == _pdf("orders")
+            await press("usb_import")
+            app.screen.query_one("#drive", Select).value = "1-2:1.0"
+            await settle()
+            await press("import_pdfs")
+            assert (folder / "SOP-2.pdf").read_bytes() == _pdf("phone"), "stays in the documents folder"
+            assert "phone-access" in log()
+            assert screen.query_one("#documents_table", DataTable).row_count == 4
+
+            # A phone with no PDFs, and one that's locked.
+            phone.files.clear()
+            await press("usb_import")
+            app.screen.query_one("#drive", Select).value = "1-2:1.0"
+            await settle()
+            assert "no PDFs in the phone's Download folder" in error()
+            phone.locked = True
+            await press("look_again")
+            app.screen.query_one("#drive", Select).value = "1-2:1.0"
+            await settle()
+            assert "Unlock the phone" in error()
+            await press("cancel")
+            assert app.screen is screen
+
+    with _redirected_banner_path(), _fake_system(tmp_path, monkeypatch):
         asyncio.run(run())

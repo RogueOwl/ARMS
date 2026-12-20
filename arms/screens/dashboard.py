@@ -34,6 +34,7 @@ class DashboardScreen(Screen):
                 yield Button("Personnel", id="personnel")
                 yield Button("DA 2062s", id="hand_receipts")
                 yield Button("DA 3749s", id="weapon_cards")
+                yield Button("Documents", id="documents")
                 yield Button("Armorers", id="armorers")
                 yield Button("Branding", id="branding")
                 yield Button("Printers", id="printers")
@@ -102,6 +103,7 @@ class DashboardScreen(Screen):
         from arms.screens.armorers import ArmorersScreen
         from arms.screens.backups import BackupsScreen
         from arms.screens.branding import BrandingScreen
+        from arms.screens.documents import DocumentsScreen
         from arms.screens.hand_receipts import HandReceiptsScreen
         from arms.screens.mal import MALScreen
         from arms.screens.maintenance import MaintenanceScreen
@@ -124,6 +126,7 @@ class DashboardScreen(Screen):
             "personnel": PersonnelScreen,
             "hand_receipts": HandReceiptsScreen,
             "weapon_cards": WeaponCardsScreen,
+            "documents": DocumentsScreen,
             "armorers": ArmorersScreen,
             "branding": BrandingScreen,
             "printers": PrintersScreen,

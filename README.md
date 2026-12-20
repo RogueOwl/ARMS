@@ -103,6 +103,7 @@ address, clock, disk space and versions, and has:
   Both can also save to an **Android phone** or tablet connected by USB: unlock
   it, tap its USB notification, choose *File transfer*, then choose **Look
   Again** in ARMS. Files go in the phone's Download folder.
+  **From USB...** on the Documents screen imports PDFs to print, the same way.
 - **Updates** (administrators only) installs one of:
   - *Linux updates*, from the internet. Not on Arch, where a new Python version
     can stop ARMS until its package is rebuilt; update that from a Linux login.
@@ -212,7 +213,8 @@ file for you.
 ## Data
 
 ARMS keeps everything in `/opt/arms`, shared by every account on the computer:
-the database (`arms.db`), its automatic backups, and the custom banner.
+the database (`arms.db`), its automatic backups, imported documents, and the
+custom banner.
 
 Only members of the `arms` group can open that folder, since the database
 includes the roster and password hashes. To let an account use ARMS:
@@ -344,6 +346,13 @@ all see the same records, once they're in the `arms` group (see "Data").
   form. With **Double-sided** on, a sheet holds eight: the fronts on one side and
   the reverses behind them on the other. It needs a printer that prints on both
   sides; a saved PDF must be printed double-sided, flipping on the long edge.
+- **Documents** - other PDFs to print, such as SOPs and blank forms.
+  **Import...** copies a PDF from a file on this computer; on a dedicated
+  system, **From USB...** lists the PDFs on a FAT32 or exFAT drive, or in an
+  Android phone's Download folder, to tick and import. They're kept in
+  `/opt/arms/documents` for every account to print, with the same print dialog
+  as the MAL (remembering **Double-sided**). They aren't part of the backups,
+  so keep the originals.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the
   network, or takes an IP address. Most network printers need no driver; for

@@ -92,11 +92,24 @@ def fetch_files(phone: Phone, pattern: str, folder: Path) -> None:
     _use(phone, lambda connection: connection.fetch_files(pattern, folder))
 
 
-def _use(phone: Phone, action: Callable[[_Connection], None]) -> None:
+def list_files(phone: Phone, pattern: str) -> list[str]:
+    """Names of the files in the phone's Download folder that match pattern,
+    ignoring case, such as *.pdf."""
+    return _use(phone, lambda connection: connection.list_files(pattern))
+
+
+def fetch_named(phone: Phone, names: list[str], folder: Path) -> dict[str, Path]:
+    """Copy these files from the phone's Download folder. Returns where each
+    one went; the files are numbered, as their names could be anything. Names
+    that aren't there any more are left out."""
+    return _use(phone, lambda connection: connection.fetch_named(names, folder))
+
+
+def _use(phone: Phone, action: Callable[[_Connection], object]):
     try:
         connection = _Connection(phone)
         try:
-            action(connection)
+            return action(connection)
         finally:
             connection.close()
     except OSError as exc:
@@ -208,6 +221,32 @@ class _Connection:
                 if len(data) != size:
                     raise OSError(errno.EIO, "")  # cut off
                 (folder / pattern.replace("*", f"-{number}")).write_bytes(data)
+
+    def _download_files(self) -> Iterator[tuple[int, int, str]]:
+        """(handle, size, name) of the files in the Download folder."""
+        storage = self._storage()
+        for handle, format, size, name in self._list(storage, self._download_folder(storage)):
+            if format != _FOLDER:
+                yield handle, size, name
+
+    def list_files(self, pattern: str) -> list[str]:
+        pattern = pattern.lower()
+        return [name for _, _, name in self._download_files() if fnmatch.fnmatchcase(name.lower(), pattern)]
+
+    def fetch_named(self, names: list[str], folder: Path) -> dict[str, Path]:
+        wanted = set(names)
+        fetched = {}
+        for handle, size, name in list(self._download_files()):
+            if name in wanted and name not in fetched:
+                if size > _MAX_FETCH:
+                    raise MtpError(f"{name} is too big to copy.")
+                data = self._request(_GET_OBJECT, handle)
+                if len(data) != size:
+                    raise OSError(errno.EIO, "")  # cut off
+                path = folder / f"{len(fetched) + 1}"
+                path.write_bytes(data)
+                fetched[name] = path
+        return fetched
 
     def _numbers(self, *request: int) -> list[int]:
         data = self._request(*request)
