@@ -430,61 +430,104 @@ def _save_to_usb(drive: UsbDrive, save: Callable[[Path], Path]) -> str:
     return path.name
 
 
-_MAX_LISTED = 500  # PDFs on one drive
-_MAX_DEPTH = 4  # folders down
+@dataclass
+class UsbEntry:
+    """A file or folder on a USB drive or phone, for browsing."""
+
+    key: str  # where it is on the drive or phone, for usb_folder()
+    name: str
+    is_folder: bool
+    size: int
+    phone_entry: mtp.Entry | None = None
 
 
-def usb_pdfs(drive: UsbDrive) -> list[str]:
-    """The PDFs on a drive, as paths within it, or in a phone's Download
-    folder. The drive can be unplugged afterwards."""
+def open_usb(drive: UsbDrive) -> list[UsbEntry]:
+    """Get a drive or phone ready to browse with usb_folder(), and list its top
+    folder. A drive stays mounted until close_usb()."""
     if drive.phone:
         _as_root("phone-access")
+    else:
+        _mount(drive)
+    try:
+        return usb_top(drive)
+    except CommandError:
+        close_usb(drive)
+        raise
+
+
+def usb_top(drive: UsbDrive) -> list[UsbEntry]:
+    """The top folder of a drive or phone that open_usb() got ready. On a phone
+    with an SD card, that's its two storages."""
+    if not drive.phone:
+        return usb_folder(drive, None)
+    try:
+        storages = mtp.storages(drive.phone)
+    except mtp.MtpError as exc:
+        raise CommandError(str(exc)) from None
+    if len(storages) > 1:
+        return [_phone_entry(storage) for storage in storages]
+    return usb_folder(drive, _phone_entry(storages[0]))
+
+
+def close_usb(drive: UsbDrive) -> None:
+    """Afterwards, the drive can be unplugged."""
+    if not drive.phone:
+        _as_root("usb-unmount", timeout=300)
+
+
+def usb_folder(drive: UsbDrive, folder: UsbEntry | None) -> list[UsbEntry]:
+    """The folders and PDFs in a folder (None: the top one), folders first.
+    Hidden ones, such as other systems' .Trashes, are left out."""
+    if drive.phone:
         try:
-            return sorted(mtp.list_files(drive.phone, "*.pdf"), key=str.casefold)
+            entries = [_phone_entry(entry) for entry in mtp.list_folder(drive.phone, folder.phone_entry)]
         except mtp.MtpError as exc:
             raise CommandError(str(exc)) from None
-    _mount(drive)
-    try:
-        return _find_pdfs(USB_DIR)
-    finally:
-        _as_root("usb-unmount", timeout=300)
-
-
-def _find_pdfs(root: Path) -> list[str]:
-    found = []
-    for folder, subfolders, files in os.walk(root):
-        depth = len(Path(folder).relative_to(root).parts)
-        # Hidden folders hold other systems' clutter, such as .Trashes.
-        subfolders[:] = [] if depth >= _MAX_DEPTH else sorted(f for f in subfolders if not f.startswith("."))
-        for name in files:
-            if name.lower().endswith(".pdf") and not name.startswith("."):
-                found.append(str((Path(folder) / name).relative_to(root)))
-                if len(found) >= _MAX_LISTED:
-                    return sorted(found, key=str.casefold)
-    return sorted(found, key=str.casefold)
-
-
-def import_from_usb(drive: UsbDrive, names: list[str], folder: Path) -> list[Path]:
-    """Import these PDFs, as listed by usb_pdfs(), into the documents folder.
-    Returns the new files. The drive can be unplugged afterwards."""
-    if drive.phone:
-        _as_root("phone-access")
+    else:
+        path = _on_drive(folder.key if folder else "")
+        entries = []
         try:
-            with tempfile.TemporaryDirectory() as temp:
-                fetched = mtp.fetch_named(drive.phone, names, Path(temp))
-                return _import_all([(fetched[name], name) for name in names if name in fetched], folder)
-        except (mtp.MtpError, documents.DocumentError) as exc:
-            raise CommandError(str(exc)) from None
-    _mount(drive)
+            with os.scandir(path) as listing:
+                for item in listing:
+                    is_folder = item.is_dir(follow_symlinks=False)
+                    if is_folder or item.is_file(follow_symlinks=False):
+                        size = 0 if is_folder else item.stat(follow_symlinks=False).st_size
+                        key = (path / item.name).relative_to(USB_DIR.resolve()).as_posix()
+                        entries.append(UsbEntry(key, item.name, is_folder, size))
+        except OSError as exc:
+            raise CommandError(f"Could not open that folder: {exc.strerror or exc}") from None
+    entries = [
+        entry for entry in entries
+        if not entry.name.startswith(".") and (entry.is_folder or entry.name.lower().endswith(".pdf"))
+    ]  # fmt: skip
+    return sorted(entries, key=lambda entry: (not entry.is_folder, entry.name.casefold()))
+
+
+def _phone_entry(entry: mtp.Entry) -> UsbEntry:
+    return UsbEntry(f"{entry.storage}/{entry.handle}", entry.name, entry.is_folder, entry.size, entry)
+
+
+def _on_drive(key: str) -> Path:
+    root = USB_DIR.resolve()
+    path = (root / key).resolve()
+    if not path.is_relative_to(root):
+        raise CommandError("That isn't on the drive.")
+    return path
+
+
+def import_from_usb(drive: UsbDrive, files: list[UsbEntry], folder: Path) -> list[Path]:
+    """Import these PDFs, as listed by usb_folder(), into the documents folder.
+    Returns the new files. Leaves the drive open."""
     try:
-        root = USB_DIR.resolve()
-        paths = [(USB_DIR / name).resolve() for name in names]
+        if drive.phone:
+            with tempfile.TemporaryDirectory() as temp:
+                fetched = mtp.fetch_entries(drive.phone, [file.phone_entry for file in files], Path(temp))
+                return _import_all(list(zip(fetched, [file.name for file in files])), folder)
+        paths = [_on_drive(file.key) for file in files]
         # Anything else is gone since it was listed.
-        return _import_all([(path, path.name) for path in paths if path.is_relative_to(root) and path.is_file()], folder)
-    except documents.DocumentError as exc:
+        return _import_all([(path, path.name) for path in paths if path.is_file()], folder)
+    except (mtp.MtpError, documents.DocumentError) as exc:
         raise CommandError(str(exc)) from None
-    finally:
-        _as_root("usb-unmount", timeout=300)
 
 
 def _import_all(files: list[tuple[Path, str]], folder: Path) -> list[Path]:

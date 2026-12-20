@@ -26,9 +26,9 @@ _COMMAND, _DATA, _RESPONSE = 1, 2, 3  # container types
 _OPEN_SESSION, _CLOSE_SESSION = 0x1002, 0x1003
 _GET_STORAGE_IDS, _GET_OBJECT_HANDLES, _GET_OBJECT_INFO = 0x1004, 0x1007, 0x1008
 _GET_OBJECT, _SEND_OBJECT_INFO, _SEND_OBJECT = 0x1009, 0x100C, 0x100D
+_GET_STORAGE_INFO = 0x1005
 _OK, _SESSION_ALREADY_OPEN = 0x2001, 0x201E
 _UNDEFINED, _FOLDER = 0x3000, 0x3001  # object formats
-_ROOT = 0xFFFFFFFF
 _MAX_FETCH = 200_000_000  # bytes; packages are a few million
 _CHUNK = 16384  # the most that usbfs takes everywhere; a multiple of any packet size
 
@@ -92,17 +92,34 @@ def fetch_files(phone: Phone, pattern: str, folder: Path) -> None:
     _use(phone, lambda connection: connection.fetch_files(pattern, folder))
 
 
-def list_files(phone: Phone, pattern: str) -> list[str]:
-    """Names of the files in the phone's Download folder that match pattern,
-    ignoring case, such as *.pdf."""
-    return _use(phone, lambda connection: connection.list_files(pattern))
+@dataclass
+class Entry:
+    """A file or folder on a phone, for browsing."""
+
+    storage: int
+    handle: int  # ROOT for the top of a storage
+    is_folder: bool
+    size: int
+    name: str
 
 
-def fetch_named(phone: Phone, names: list[str], folder: Path) -> dict[str, Path]:
-    """Copy these files from the phone's Download folder. Returns where each
-    one went; the files are numbered, as their names could be anything. Names
-    that aren't there any more are left out."""
-    return _use(phone, lambda connection: connection.fetch_named(names, folder))
+ROOT = 0xFFFFFFFF
+
+
+def storages(phone: Phone) -> list[Entry]:
+    """The phone's storages, as folders: the built-in one, then any SD card."""
+    return _use(phone, lambda connection: connection.storages())
+
+
+def list_folder(phone: Phone, folder: Entry) -> list[Entry]:
+    return _use(phone, lambda connection: connection.list_folder(folder))
+
+
+def fetch_entries(phone: Phone, entries: list[Entry], folder: Path) -> list[Path]:
+    """Copy these files, as list_folder() gave them, into folder. They're
+    numbered, as their names could be anything. Raises MtpError if one
+    changed since it was listed."""
+    return _use(phone, lambda connection: connection.fetch_entries(entries, folder))
 
 
 def _use(phone: Phone, action: Callable[[_Connection], object]):
@@ -177,13 +194,52 @@ class _Connection:
         finally:
             os.close(self._fd)
 
-    def _storage(self) -> int:
+    def _storages(self) -> list[int]:
         storages = self._numbers(_GET_STORAGE_IDS)
         # A slot without a card in it has 0 in the lower half.
         storages = [storage for storage in storages if storage & 0xFFFF]
         if not storages:
             raise MtpError("Unlock the phone, choose File transfer in its USB notification, and try again.")
-        return storages[0]  # the built-in one comes before any SD card
+        return storages
+
+    def _storage(self) -> int:
+        return self._storages()[0]  # the built-in one comes before any SD card
+
+    def storages(self) -> list[Entry]:
+        found = []
+        for number, storage in enumerate(self._storages(), 1):
+            try:
+                # After its type, file system, access (2 bytes each), capacity,
+                # free space (8 each) and free objects (4): its description.
+                name = _string(self._request(_GET_STORAGE_INFO, storage), 26)
+            except (MtpError, struct.error, IndexError):
+                name = ""
+            found.append(Entry(storage, ROOT, True, 0, name or f"Storage {number}"))
+        return found
+
+    def list_folder(self, folder: Entry) -> list[Entry]:
+        return [
+            Entry(folder.storage, handle, format == _FOLDER, size, name)
+            for handle, format, size, name in self._list(folder.storage, folder.handle)
+        ]
+
+    def fetch_entries(self, entries: list[Entry], folder: Path) -> list[Path]:
+        paths = []
+        for entry in entries:
+            info = self._request(_GET_OBJECT_INFO, entry.handle)
+            format, _, size = struct.unpack_from("<HHI", info, 4)
+            # Numbers can be given to other files once the phone was unplugged.
+            if (format == _FOLDER, size, _string(info, 52)) != (False, entry.size, entry.name):
+                raise MtpError(f"{entry.name} changed on the phone. Choose Look Again.")
+            if size > _MAX_FETCH:
+                raise MtpError(f"{entry.name} is too big to copy.")
+            data = self._request(_GET_OBJECT, entry.handle)
+            if len(data) != size:
+                raise OSError(errno.EIO, "")  # cut off
+            path = folder / str(len(paths) + 1)
+            path.write_bytes(data)
+            paths.append(path)
+        return paths
 
     def send_file(self, path: Path) -> None:
         storage = self._storage()
@@ -199,17 +255,17 @@ class _Connection:
             self._request(_SEND_OBJECT, data=file, size=size)
 
     def _download_folder(self, storage: int) -> int:
-        for handle, format, _, name in self._list(storage, _ROOT):
+        for handle, format, _, name in self._list(storage, ROOT):
             if format == _FOLDER and name.lower() == "download":
                 return handle
-        return _ROOT
+        return ROOT
 
     def _list(self, storage: int, parent: int) -> Iterator[tuple[int, int, int, str]]:
         """(handle, format, size, name) of everything in a folder."""
         for handle in self._numbers(_GET_OBJECT_HANDLES, storage, 0, parent):
             info = self._request(_GET_OBJECT_INFO, handle)
             format, _, size = struct.unpack_from("<HHI", info, 4)
-            yield handle, format, size, info[53 : 53 + info[52] * 2].decode("utf-16-le", "replace").rstrip("\0")
+            yield handle, format, size, _string(info, 52)
 
     def fetch_files(self, pattern: str, folder: Path) -> None:
         storage = self._storage()
@@ -221,32 +277,6 @@ class _Connection:
                 if len(data) != size:
                     raise OSError(errno.EIO, "")  # cut off
                 (folder / pattern.replace("*", f"-{number}")).write_bytes(data)
-
-    def _download_files(self) -> Iterator[tuple[int, int, str]]:
-        """(handle, size, name) of the files in the Download folder."""
-        storage = self._storage()
-        for handle, format, size, name in self._list(storage, self._download_folder(storage)):
-            if format != _FOLDER:
-                yield handle, size, name
-
-    def list_files(self, pattern: str) -> list[str]:
-        pattern = pattern.lower()
-        return [name for _, _, name in self._download_files() if fnmatch.fnmatchcase(name.lower(), pattern)]
-
-    def fetch_named(self, names: list[str], folder: Path) -> dict[str, Path]:
-        wanted = set(names)
-        fetched = {}
-        for handle, size, name in list(self._download_files()):
-            if name in wanted and name not in fetched:
-                if size > _MAX_FETCH:
-                    raise MtpError(f"{name} is too big to copy.")
-                data = self._request(_GET_OBJECT, handle)
-                if len(data) != size:
-                    raise OSError(errno.EIO, "")  # cut off
-                path = folder / f"{len(fetched) + 1}"
-                path.write_bytes(data)
-                fetched[name] = path
-        return fetched
 
     def _numbers(self, *request: int) -> list[int]:
         data = self._request(*request)
@@ -313,6 +343,11 @@ class _Connection:
         transfer = _BulkTransfer(endpoint, length, 30_000, ctypes.addressof(buffer))
         done = fcntl.ioctl(self._fd, _BULK, transfer)
         return buffer.raw[:done]
+
+
+def _string(data: bytes, offset: int) -> str:
+    """An MTP string: its length in characters, with the final 0, then UTF-16."""
+    return data[offset + 1 : offset + 1 + data[offset] * 2].decode("utf-16-le", "replace").rstrip("\0")
 
 
 def main() -> None:

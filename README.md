@@ -348,8 +348,10 @@ all see the same records, once they're in the `arms` group (see "Data").
   sides; a saved PDF must be printed double-sided, flipping on the long edge.
 - **Documents** - other PDFs to print, such as SOPs and blank forms.
   **Import...** copies a PDF from a file on this computer; on a dedicated
-  system, its **From USB...** lists the PDFs on a FAT32 or exFAT drive, or in an
-  Android phone's Download folder, to tick and import. **Rename...** and
+  system, its **From USB...** opens a FAT32 or exFAT drive, or an Android
+  phone, to browse: Enter opens a folder, Backspace goes back up, and Space
+  ticks PDFs, in as many folders as you like. Keep the drive plugged in until
+  you import or cancel. **Rename...** and
   **Delete** work on the highlighted one. They're kept in
   `/opt/arms/documents` for every account to print, with the same print dialog
   as the MAL (remembering **Double-sided**). They aren't part of the backups,

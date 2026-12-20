@@ -2813,6 +2813,9 @@ class _FakePhone:
     def __init__(self, folder: Path, monkeypatch):
         self.files: dict[str, bytes] = {}
         self.folders = {7: "DCIM", 8: "Download"}
+        # More, for browsing: handle -> (parent handle, name, contents or None for a folder).
+        self.tree: dict[int, tuple[int, str, bytes | None]] = {}
+        self.sd_card = False
         self.locked = self.full = False
         self._received = b""
         self._replies: list[bytes] = []
@@ -2869,13 +2872,25 @@ class _FakePhone:
                 self._parameters = parameters or None
                 return  # the data comes next
             if code == 0x1004:
-                answer = struct.pack("<I", 0) if self.locked else struct.pack("<II", 1, 0x10001)
+                storages = [0x10001, 0x20001] if self.sd_card else [0x10001]
+                answer = struct.pack("<I", 0) if self.locked else struct.pack(f"<{len(storages) + 1}I", len(storages), *storages)
+            elif code == 0x1005:
+                name = {0x10001: "Internal shared storage", 0x20001: "SD card"}[parameters[0]] + "\0"
+                answer = struct.pack("<HHHQQI", 3, 2, 0, 1 << 34, 1 << 33, 0)
+                answer += bytes([len(name)]) + name.encode("utf-16-le") + b"\0"
             elif code == 0x1007:
-                assert parameters[:2] == (0x10001, 0)
-                handles = {0xFFFFFFFF: list(self.folders), 8: [100 + n for n in range(len(self.files))]}[parameters[2]]
+                assert parameters[0] in (0x10001, 0x20001) and parameters[1] == 0
+                if parameters[0] == 0x20001:
+                    handles = []
+                else:
+                    handles = {0xFFFFFFFF: list(self.folders), 8: [100 + n for n in range(len(self.files))]}.get(parameters[2], [])
+                    handles = handles + [h for h, (parent, _, _) in self.tree.items() if parent == parameters[2]]
                 answer = struct.pack(f"<{len(handles) + 1}I", len(handles), *handles)
             elif code == 0x1008:
-                if parameters[0] in self.folders:
+                if parameters[0] in self.tree:
+                    _, name, data = self.tree[parameters[0]]
+                    format, size = (0x3001, 0) if data is None else (0x3000, len(data))
+                elif parameters[0] in self.folders:
                     name, format, size = self.folders[parameters[0]], 0x3001, 0
                 else:
                     name, format = list(self.files)[parameters[0] - 100], 0x3000
@@ -2884,7 +2899,10 @@ class _FakePhone:
                 answer = struct.pack("<IHHI40x", 0x10001, format, 0, size)
                 answer += bytes([len(name)]) + name.encode("utf-16-le")
             elif code == 0x1009:
-                answer = list(self.files.values())[parameters[0] - 100]
+                if parameters[0] in self.tree:
+                    answer = self.tree[parameters[0]][2]
+                else:
+                    answer = list(self.files.values())[parameters[0] - 100]
         elif code == 0x100C:
             assert self._parameters == (0x10001, 8), "not in the Download folder"
             self._size = struct.unpack_from("<I", block, 12 + 8)[0]
@@ -3625,16 +3643,17 @@ def test_document_names():
 
 
 def test_import_documents_from_usb(monkeypatch, tmp_path):
-    """From a drive and from a phone, on an 80x24 terminal."""
+    """Browsing a drive and a phone, on an 80x24 terminal."""
     usb = tmp_path / "usb"
 
     async def run():
         phone = _FakePhone(tmp_path / "phones", monkeypatch)
-        (usb / "Forms" / "deep" / "er" / "still" / "too").mkdir(parents=True)
+        (usb / "Forms" / "Old").mkdir(parents=True)
         (usb / ".Trashes").mkdir()
         (usb / "SOP.PDF").write_bytes(_pdf("sop"))
+        (usb / "notes.txt").write_text("not listed")
         (usb / "Forms" / "DA 2404.pdf").write_bytes(_pdf("2404"))
-        (usb / "Forms" / "deep" / "er" / "still" / "too" / "lost.pdf").write_bytes(_pdf("lost"))
+        (usb / "Forms" / "Old" / "DA 2062.pdf").write_bytes(_pdf("2062"))
         (usb / ".Trashes" / "old.pdf").write_bytes(_pdf("old"))
         (usb / "zz fake.pdf").write_text("not really")
         app = ArmsApp(db_path=tmp_path / "arms_test.db")
@@ -3651,11 +3670,39 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
                 await _press(app, pilot, button_id)
                 await settle()
 
+            async def key(*keys):
+                await pilot.press(*keys)
+                await settle()
+
             def log():
                 return (tmp_path / "log").read_text().replace("run: -n /usr/bin/arms-dedicated ", "").splitlines()
 
             def error():
                 return str(app.screen.query_one("#system_error", Label).render())
+
+            def rows():
+                table = app.screen.query_one("#usb_files", DataTable)
+                return [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
+
+            def where():
+                return str(app.screen.query_one("#usb_where", Label).render())
+
+            async def open_dialog(drive):
+                await press("import_document")
+                await press("usb_import")
+                app.screen.query_one("#drive", Select).value = drive
+                await settle()
+
+            async def open_row(name):
+                app.screen.query_one("#usb_files", DataTable).move_cursor(row=rows().index(name))
+                await key("enter")
+
+            async def tick(name):
+                app.screen.query_one("#usb_files", DataTable).move_cursor(row=rows().index(name))
+                await key("space")
+
+            def import_label():
+                return str(app.screen.query_one("#import_pdfs", Button).label)
 
             app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
             await pilot.pause()
@@ -3663,71 +3710,121 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
             _buttons_on_screen(app)
             await press("documents")
             screen = app.screen
-            _buttons_on_screen(app)
             await press("import_document")
+            _buttons_on_screen(app)
             await press("usb_import")
-            dialog = app.screen
-            select = dialog.query_one("#drive", Select)
+            select = app.screen.query_one("#drive", Select)
             assert [value for _, value in select._options if isinstance(value, str)] == ["sdc1", "1-2:1.0"]
+            assert not app.screen.query_one("#usb_files").display
             select.value = "sdc1"
             await settle()
             _buttons_on_screen(app)
-            table = dialog.query_one("#usb_pdfs", CheckableDataTable)
-            listed = [table.get_row_at(i)[1] for i in range(table.row_count)]
-            assert listed == ["Forms/DA 2404.pdf", "SOP.PDF", "zz fake.pdf"]
-            assert log()[-2:] == ["usb-mount sdc1", "usb-unmount"]
 
-            # Not a PDF after all: nothing is imported, and the drive is released.
-            table.focus()
-            await pilot.press("ctrl+a")
-            assert str(dialog.query_one("#import_pdfs", Button).label) == "Import (3)"
+            # Mounted while browsing; folders first, only folders and PDFs.
+            assert log()[-1] == "usb-mount sdc1"
+            assert where() == "STICK (4G, sdc1): /"
+            assert rows() == ["Forms/", "SOP.PDF", "zz fake.pdf"]
+            await tick("SOP.PDF")
+            await open_row("Forms/")
+            assert where() == "STICK (4G, sdc1): /Forms"
+            assert rows() == ["../  (up a folder)", "Old/", "DA 2404.pdf"]
+            await tick("DA 2404.pdf")
+            await tick("Old/")  # opens it, instead of ticking it
+            assert rows() == ["../  (up a folder)", "DA 2062.pdf"]
+            assert import_label() == "Import (2)", "ticks in other folders count"
+            await key("backspace")
+            table = app.screen.query_one("#usb_files", DataTable)
+            assert rows()[table.cursor_row] == "Old/", "back on the folder it came from"
+            assert table.get_row_at(2)[0] == "*", "still ticked"
+            await open_row("../  (up a folder)")
+            assert where().endswith(": /") and rows()[table.cursor_row] == "Forms/"
+            await key("backspace")  # already at the top
+            assert where().endswith(": /")
+            await tick("zz fake.pdf")
+            assert import_label() == "Import (3)"
+
+            # Not a PDF after all: nothing is imported, and it stays open.
             await press("import_pdfs")
-            assert "zz fake.pdf isn't a PDF" in error() and log()[-1] == "usb-unmount"
-            assert app.screen is dialog and not list(folder.iterdir()), "all or nothing"
-            table.set_checked({"0", "1"})
+            assert "zz fake.pdf isn't a PDF" in error() and log()[-1] == "usb-mount sdc1"
+            assert not list(folder.iterdir()), "all or nothing"
+            await tick("zz fake.pdf")
             await press("import_pdfs")
-            assert app.screen is screen
+            assert app.screen is screen, error()
             assert sorted(p.name for p in folder.iterdir()) == ["DA 2404.pdf", "SOP.pdf"]
             assert (folder / "SOP.pdf").read_bytes() == _pdf("sop")
             assert log()[-2:] == ["usb-mount sdc1", "usb-unmount"]
 
-            # Just the highlighted one, from the phone.
-            phone.files.update({"orders.pdf": _pdf("orders"), "photo.jpg": b"jpg", "../SOP.pdf": _pdf("phone")})
-            await press("import_document")
-            await press("usb_import")
-            app.screen.query_one("#drive", Select).value = "1-2:1.0"
+            # Cancel and Look Again unmount it too.
+            await open_dialog("sdc1")
+            await press("look_again")
+            assert log()[-1] == "usb-unmount"
+            app.screen.query_one("#drive", Select).value = "sdc1"
             await settle()
-            table = app.screen.query_one("#usb_pdfs", CheckableDataTable)
-            assert [table.get_row_at(i)[1] for i in range(table.row_count)] == ["../SOP.pdf", "orders.pdf"]
-            table.move_cursor(row=1)
+            await press("cancel")
+            assert log()[-1] == "usb-unmount" and app.screen.query("#import_path")
+            await press("cancel")
+
+            # A phone: its folders, from the top.
+            phone.files.update({"orders.pdf": _pdf("orders"), "photo.jpg": b"jpg", "x/../SOP.pdf": _pdf("phone")})
+            phone.tree = {500: (0xFFFFFFFF, "Documents", None), 501: (500, "Range card.pdf", _pdf("range"))}
+            await open_dialog("1-2:1.0")
+            assert "phone-access" in log() and "usb-mount" not in log()[-1]
+            assert where() == "Google Pixel 9 (phone): /"
+            assert rows() == ["DCIM/", "Documents/", "Download/"]
+            await open_row("Download/")
+            assert rows() == ["../  (up a folder)", "orders.pdf", "x/../SOP.pdf"]
+            await tick("orders.pdf")
+            await key("backspace")
+            await open_row("Documents/")
+            assert where().endswith(": /Documents")
+            await tick("Range card.pdf")
             await press("import_pdfs")
             assert app.screen is screen
             assert (folder / "orders.pdf").read_bytes() == _pdf("orders")
-            await press("import_document")
-            await press("usb_import")
-            app.screen.query_one("#drive", Select).value = "1-2:1.0"
-            await settle()
-            await press("import_pdfs")
-            assert (folder / "SOP-2.pdf").read_bytes() == _pdf("phone"), "stays in the documents folder"
-            assert "phone-access" in log()
-            assert screen.query_one("#documents_table", DataTable).row_count == 4
+            assert (folder / "Range card.pdf").read_bytes() == _pdf("range")
 
-            # A phone with no PDFs, and one that's locked.
-            phone.files.clear()
-            await press("import_document")
-            await press("usb_import")
+            # Just the highlighted one; its odd name stays in the documents folder.
+            await open_dialog("1-2:1.0")
+            await open_row("Download/")
+            app.screen.query_one("#usb_files", DataTable).move_cursor(row=rows().index("x/../SOP.pdf"))
+            await press("import_pdfs")
+            assert (folder / "SOP-2.pdf").read_bytes() == _pdf("phone")
+            assert screen.query_one("#documents_table", DataTable).row_count == 5
+
+            # A file that changed on the phone since it was listed.
+            await open_dialog("1-2:1.0")
+            await open_row("Download/")
+            await tick("orders.pdf")
+            phone.files["orders.pdf"] = _pdf("new orders")
+            await press("import_pdfs")
+            assert "orders.pdf changed on the phone" in error()
+
+            # With an SD card, both storages; an empty folder; a locked phone.
+            phone.sd_card = True
+            await press("look_again")
             app.screen.query_one("#drive", Select).value = "1-2:1.0"
             await settle()
-            assert "no PDFs in the phone's Download folder" in error()
+            assert rows() == ["Internal shared storage/", "SD card/"]
+            await open_row("SD card/")
+            assert rows() == ["../  (up a folder)"] and "no folders or PDFs here" in error()
             phone.locked = True
             await press("look_again")
             app.screen.query_one("#drive", Select).value = "1-2:1.0"
             await settle()
             assert "Unlock the phone" in error()
             await press("cancel")
-            assert app.screen.query("#import_path"), "back in the Import dialog"
             await press("cancel")
             assert app.screen is screen
+
+            # Logging out (as when idle) closes the dialogs without Cancel: still unmounted.
+            await open_dialog("sdc1")
+            assert log()[-1] == "usb-mount sdc1"
+            app.logout()
+            for _ in range(100):
+                if log()[-1] == "usb-unmount":
+                    break
+                await asyncio.sleep(0.05)
+            assert log()[-1] == "usb-unmount"
 
     with _redirected_banner_path(), _fake_system(tmp_path, monkeypatch):
         asyncio.run(run())

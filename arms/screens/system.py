@@ -8,6 +8,7 @@ which are for administrators.
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import datetime
 
 from rich.markup import escape
@@ -15,7 +16,9 @@ from rich.text import Text
 
 from textual import events
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
+from textual.message import Message
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, OptionList, Select, Static
 
@@ -326,28 +329,64 @@ class UsbPdfModal(_UsbSaveModal):
         return system.save_pdf_to_usb(self.data, self.stem, drive)
 
 
+class BrowserTable(CheckableDataTable):
+    """Files and folders: Enter, or a click, opens a folder instead of ticking
+    it, and folders can't be ticked. Backspace goes up a folder."""
+
+    UP = ".."  # the key of the row that goes up
+
+    BINDINGS = [Binding("backspace", "up", "Up a folder", show=False)]
+
+    class Opened(Message):
+        def __init__(self, key: str) -> None:
+            self.key = key
+            super().__init__()
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.folders: set[str] = set()
+
+    def _toggle(self, row_index: int) -> None:
+        key = self._row_key(row_index)
+        if key in self.folders:
+            self.post_message(self.Opened(key))
+        else:
+            super()._toggle(row_index)
+
+    def set_checked(self, keys: set[str]) -> None:
+        super().set_checked(set(keys) - self.folders)
+
+    def action_up(self) -> None:
+        if self.UP in self.folders:
+            self.post_message(self.Opened(self.UP))
+
+    def highlighted_key(self) -> str | None:
+        return self._row_key(self.cursor_row) if self.row_count else None
+
+
 class UsbImportModal(_SystemActions, ModalScreen[bool]):
-    """Imports PDFs from a USB drive or an Android phone's Download folder
-    into the documents folder. Picking a drive lists its PDFs; the ticked ones,
-    or the highlighted one, are imported."""
+    """Imports PDFs from a USB drive or an Android phone into the documents
+    folder, browsing its folders. A drive stays mounted from when it's picked
+    until it's left: by importing, cancelling, picking another or Look Again.
+    PDFs can be ticked in several folders; with none ticked, the highlighted
+    one is imported."""
 
     def __init__(self, folder) -> None:
         super().__init__()
         self.folder = folder
         self._drives: dict[str, system.UsbDrive] = {}
-        self._names: list[str] = []
-        self._listed: system.UsbDrive | None = None
+        self._open: system.UsbDrive | None = None
+        # Folders from the top down to the one shown; None is the top.
+        self._trail: list[system.UsbEntry | None] = []
+        self._entries: dict[str, system.UsbEntry] = {}
+        self._ticked: dict[str, system.UsbEntry] = {}  # in every folder
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(classes="form-box tight"):
-            yield Static(
-                "Import PDFs from a USB drive, or from an Android phone's Download folder: unlock "
-                "it and choose File transfer in its USB notification, then Look Again.",
-                classes="stats",
-                markup=False,
-            )
+        with VerticalScroll(classes="form-box tight", id="usb_browser"):
+            yield Static(id="usb_help", classes="stats", markup=False)
             yield Select([], id="drive", prompt="No USB drive or phone found")
-            yield CheckableDataTable(id="usb_pdfs", cursor_type="row")
+            yield Label("", id="usb_where", markup=False)
+            yield BrowserTable(id="usb_files", cursor_type="row")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
                 yield Button("Import", variant="primary", id="import_pdfs")
@@ -355,12 +394,25 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
                 yield Button("Cancel", id="cancel")
 
     def on_mount(self) -> None:
-        self.query_one("#usb_pdfs", DataTable).add_columns("Sel", "PDF")
-        self.query_one("#usb_pdfs").display = False
+        self.query_one("#usb_files", DataTable).add_columns("Sel", "Name", "Size")
+        self._show(None, [])
         self.run_worker(self._load(), group="usb", exclusive=True)
 
+    def on_unmount(self) -> None:
+        # Closed without Cancel, such as by logging out when idle.
+        if self._open is not None and not self._open.phone:
+            drive, self._open = self._open, None
+            threading.Thread(target=_close_quietly, args=(drive,)).start()
+
+    async def _close(self) -> None:
+        if self._open is not None:
+            drive, self._open = self._open, None
+            await self._perform("", system.close_usb, drive)
+
     async def _load(self) -> None:
-        self._show_pdfs(None, [])
+        await self._close()
+        self._ticked = {}
+        self._show(None, [])
         worked, drives = await self._perform("", system.usb_drives_and_phones)
         if not worked:
             return
@@ -370,64 +422,148 @@ class UsbImportModal(_SystemActions, ModalScreen[bool]):
         with self.prevent(Select.Changed):
             select.set_options([(Text(drive.label), drive.name) for drive in drives])
         if len(drives) == 1:
-            select.value = drives[0].name  # lists its PDFs, through on_select_changed
+            select.value = drives[0].name  # opens it, through on_select_changed
         else:
             self.query_one("#drive" if drives else "#look_again").focus()
 
     def on_select_changed(self, event: Select.Changed) -> None:
-        self._show_pdfs(None, [])
-        if not event.select.is_blank():
-            self.run_worker(self._list(self._drives[event.value]), group="usb", exclusive=True)
+        if event.select.id == "drive":
+            drive = None if event.select.is_blank() else self._drives[event.value]
+            self.run_worker(self._open_drive(drive), group="usb", exclusive=True)
 
-    async def _list(self, drive: system.UsbDrive) -> None:
-        worked, names = await self._perform("Looking for PDFs...", system.usb_pdfs, drive)
-        if not worked:
+    async def _open_drive(self, drive: system.UsbDrive | None) -> None:
+        await self._close()
+        self._ticked = {}
+        self._show(None, [])
+        if drive is None:
             return
-        self._show_pdfs(drive, names)
-        if not names:
-            where = "in the phone's Download folder" if drive.phone else "on that drive"
-            self._set_error(f"There are no PDFs {where}.")
+        message = "Opening the phone..." if drive.phone else "Opening the drive..."
+        worked, entries = await self._perform(message, system.open_usb, drive)
+        if worked:
+            self._open = drive
+            self._trail = [None]
+            self._show(drive, entries)
 
-    def _show_pdfs(self, drive: system.UsbDrive | None, names: list[str]) -> None:
-        self._listed, self._names = drive, names
-        table = self.query_one("#usb_pdfs", CheckableDataTable)
-        table.checked = set()
-        table.load_rows([(("", escape(name)), str(index), name) for index, name in enumerate(names)])
-        table.display = bool(names)
-        if names:
-            table.focus()
+    def on_browser_table_opened(self, event: BrowserTable.Opened) -> None:
+        if self._open is None:
+            return
+        if event.key == BrowserTable.UP:
+            trail = self._trail[:-1]
+        else:
+            trail = self._trail + [self._entries[event.key]]
+        self.run_worker(self._go(self._open, trail), group="usb", exclusive=True)
+
+    async def _go(self, drive: system.UsbDrive, trail: list[system.UsbEntry | None]) -> None:
+        if trail[-1] is None:
+            worked, entries = await self._perform("Opening...", system.usb_top, drive)
+        else:
+            worked, entries = await self._perform("Opening...", system.usb_folder, drive, trail[-1])
+        if worked and drive is self._open:
+            came_from = self._trail[-1] if len(trail) < len(self._trail) else None
+            self._trail = trail
+            self._show(drive, entries, came_from)
+
+    def _show(
+        self,
+        drive: system.UsbDrive | None,
+        entries: list[system.UsbEntry],
+        highlight: system.UsbEntry | None = None,
+    ) -> None:
+        """highlight: the folder just left, to land on it."""
+        table = self.query_one("#usb_files", BrowserTable)
+        help_text = self.query_one("#usb_help", Static)
+        where = self.query_one("#usb_where", Label)
+        table.display = where.display = drive is not None
+        if drive is None:
+            self._entries = {}
+            help_text.update(
+                "Import PDFs from a USB drive or an Android phone. For a phone, unlock it and choose "
+                "File transfer in its USB notification, then Look Again."
+            )
+            self._update_count()
+            return
+        help_text.update(
+            "Enter opens a folder, Space ticks a PDF (in as many folders as you like), "
+            "Backspace goes up. Leave it plugged in until you import or cancel."
+        )
+        names = [entry.name for entry in self._trail if entry is not None]
+        where.update(f"{drive.label}: /{'/'.join(names)}")
+        self._entries = {entry.key: entry for entry in entries}
+        rows = []
+        if len(self._trail) > 1:
+            rows.append((("", "../  (up a folder)", ""), BrowserTable.UP, ".."))
+        for entry in entries:
+            size = "" if entry.is_folder else f"{max(entry.size / 1024, 1):,.0f} KB"
+            rows.append((("", escape(entry.name + ("/" if entry.is_folder else "")), size), entry.key, entry.name))
+        table.folders = {key for key, entry in self._entries.items() if entry.is_folder}
+        if len(self._trail) > 1:
+            table.folders.add(BrowserTable.UP)
+        table.checked = {key for key in self._ticked if key in self._entries}
+        table.load_rows(rows)
+        if highlight is not None and highlight.key in self._entries:
+            table.move_cursor(row=[key for _, key, _ in rows].index(highlight.key))
+        table.focus()
+        if not entries:
+            self._set_error("There are no folders or PDFs here.")
 
     def on_checkable_data_table_checked_changed(self, event: CheckableDataTable.CheckedChanged) -> None:
-        show_count(self.query_one("#import_pdfs", Button), "Import", len(event.data_table.checked))
+        # The ticks shown are this folder's; those in other folders stay.
+        here = {key for key, entry in self._entries.items() if not entry.is_folder}
+        self._ticked = {key: entry for key, entry in self._ticked.items() if key not in here}
+        self._ticked.update({key: self._entries[key] for key in event.data_table.checked if key in self._entries})
+        self._update_count()
+
+    def _update_count(self) -> None:
+        show_count(self.query_one("#import_pdfs", Button), "Import", len(self._ticked))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
-            self.dismiss(False)
+            self.run_worker(self._cancel())
         elif event.button.id == "look_again":
             self.run_worker(self._load(), group="usb", exclusive=True)
         elif event.button.id == "import_pdfs":
-            if self._listed is None or not self._names:
-                self._set_error("Plug in a USB drive or phone with PDFs on it, then choose Look Again.")
+            files = list(self._ticked.values())
+            if not files:
+                key = self.query_one("#usb_files", BrowserTable).highlighted_key()
+                entry = self._entries.get(key)
+                if entry is not None and not entry.is_folder:
+                    files = [entry]
+            if self._open is None or not files:
+                self._set_error(
+                    "Tick the PDFs to import with Space." if self._open
+                    else "Plug in a USB drive or phone with PDFs on it, then choose Look Again."
+                )  # fmt: skip
                 return
-            table = self.query_one("#usb_pdfs", CheckableDataTable)
-            names = [self._names[index] for index in table.selected_ids()]
             # Not exclusive: nothing may cancel it halfway.
-            self.run_worker(self._import(self._listed, names))
+            self.run_worker(self._import(self._open, files))
+
+    async def _cancel(self) -> None:
+        await self._close()
+        self.dismiss(False)
 
     def _set_busy(self, busy: bool) -> None:
         super()._set_busy(busy)
         self.query_one("#drive", Select).disabled = busy
+        self.query_one("#usb_files").disabled = busy
 
-    async def _import(self, drive: system.UsbDrive, names: list[str]) -> None:
+    async def _import(self, drive: system.UsbDrive, files: list[system.UsbEntry]) -> None:
         worked, imported = await self._perform(
-            "Importing. Don't unplug it yet...", system.import_from_usb, drive, names, self.folder
+            "Importing. Don't unplug it yet...", system.import_from_usb, drive, files, self.folder
         )
         if worked:
+            await self._close()
             count = len(imported)
             self.app.notify(
                 f"Imported {count} PDF{'s' if count != 1 else ''}. You can unplug it now.", timeout=15
             )
             self.dismiss(True)
+
+
+def _close_quietly(drive: system.UsbDrive) -> None:
+    try:
+        system.close_usb(drive)
+    except system.CommandError:
+        pass  # the drive was unplugged, most likely; it's unmounted next time anyway
 
 
 class UpdateModal(_SystemActions, ModalScreen[None]):
