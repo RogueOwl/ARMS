@@ -5,9 +5,10 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Label, Static, TextArea
+from textual.widgets import Footer, Header, Label, Static, TextArea
 
 from arms import branding
+from arms.button import Button
 
 
 class BrandingScreen(Screen):
@@ -26,9 +27,9 @@ class BrandingScreen(Screen):
             )
             yield Label("", id="status", classes="status")
             with Horizontal(classes="actions"):
-                yield Button("Save", id="save", variant="primary")
-                yield Button("Reset to Default", id="reset")
-                yield Button("Back", id="back")
+                yield Button("&Save", id="save", variant="primary")
+                yield Button("&Reset to Default", id="reset")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

@@ -7,9 +7,10 @@ import re
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, Footer, Header, Input, Label, Select, Static
+from textual.widgets import Footer, Header, Input, Label, Select, Static
 
 from arms import db
+from arms.button import Button
 from arms.sortable import FilterInput, SortableDataTable
 
 # Ranks are conventionally written in all-caps, 2-4 characters, sometimes
@@ -52,8 +53,8 @@ class AddPersonnelModal(ModalScreen[bool]):
             yield Input(placeholder="Section (optional)", id="section")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Add", variant="primary", id="add")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Add", variant="primary", id="add")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -85,8 +86,8 @@ class EditPersonnelModal(ModalScreen[bool]):
             yield Input(value=self.personnel_row["section"] or "", placeholder="Section", id="section")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Save", variant="primary", id="save")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Save", variant="primary", id="save")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -137,8 +138,8 @@ class MergePersonnelModal(ModalScreen[bool]):
             yield Select(others, id="merge_target", prompt="Merge into...")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Merge", variant="error", id="merge")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Merge", variant="error", id="merge")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -169,14 +170,14 @@ class PersonnelScreen(Screen):
                 yield FilterInput(table_id, "Filter by name, rank, or section...")
                 yield SortableDataTable(id=table_id, cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Add Personnel", id="add", variant="primary")
-                yield Button("Edit Selected", id="edit")
-                yield Button("Deactivate", id="toggle")
+                yield Button("&Add Personnel", id="add", variant="primary")
+                yield Button("&Edit Selected", id="edit")
+                yield Button("&Deactivate", id="toggle")
             # Second row: five buttons in one run off an 80-column terminal.
             with Horizontal(classes="actions"):
-                yield Button("Merge Into...", id="merge", variant="warning")
-                yield Button("Show Inactive", id="show_inactive")
-                yield Button("Back", id="back")
+                yield Button("&Merge Into...", id="merge", variant="warning")
+                yield Button("&Show Inactive", id="show_inactive")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -210,11 +211,11 @@ class PersonnelScreen(Screen):
             "Inactive personnel" if self._show_inactive else "Active personnel"
         )
         self.query_one("#toggle", Button).label = (
-            "Reactivate" if self._show_inactive else "Deactivate"
+            "&Reactivate" if self._show_inactive else "&Deactivate"
         )
         self.query_one("#show_inactive", Button).label = (
-            f"Show Active ({len(active)})" if self._show_inactive
-            else f"Show Inactive ({len(inactive)})"
+            f"&Show Active ({len(active)})" if self._show_inactive
+            else f"&Show Inactive ({len(inactive)})"
         )
 
     def _selected_personnel(self):

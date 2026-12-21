@@ -10,9 +10,10 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Input, Label, Static, Switch
+from textual.widgets import Footer, Header, Input, Label, Static, Switch
 
 from arms import da3749, db
+from arms.button import Button
 from arms.screens.hand_receipts import MaterialNumbersModal
 from arms.screens.personnel import format_personnel_display
 from arms.screens.print_modal import PrintModal
@@ -59,8 +60,8 @@ class WeaponCardsScreen(Screen):
             yield FilterInput("card_weapons", "Filter by stock #, serial, nomenclature, or name...")
             yield CheckableDataTable(id="card_weapons", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Select All", id="select_all")
-                yield Button("Select None", id="select_none")
+                yield Button("Select &All", id="select_all")
+                yield Button("Select &None", id="select_none")
             yield Label("1. UNIT/ORGANIZATION:")
             yield Input(
                 db.get_setting(self.app.conn, _UNIT_SETTING),
@@ -74,9 +75,9 @@ class WeaponCardsScreen(Screen):
                 )
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Print / PDF...", id="print_cards", variant="primary")
-                yield Button("Material Numbers...", id="material_numbers")
-                yield Button("Back", id="back")
+                yield Button("&Print / PDF...", id="print_cards", variant="primary")
+                yield Button("&Material Numbers...", id="material_numbers")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:

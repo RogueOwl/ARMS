@@ -14,9 +14,10 @@ from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Label, Static
+from textual.widgets import DataTable, Label, Static
 
 from arms import documents
+from arms.button import Button
 from arms.selectable import CheckableDataTable, show_count
 
 HELP = (
@@ -97,7 +98,7 @@ class FolderBrowsing:
         self._update_count()
 
     def _update_count(self) -> None:
-        show_count(self.query_one("#import_pdfs", Button), "Import", len(self._ticked))
+        show_count(self.query_one("#import_pdfs", Button), "&Import", len(self._ticked))
 
     def _chosen(self) -> list[documents.Entry]:
         """The ticked PDFs, or if there are none, the highlighted one."""
@@ -146,8 +147,8 @@ class BrowseModal(FolderBrowsing, ModalScreen[bool]):
             yield BrowserTable(id="browse_files", cursor_type="row")
             yield Label("", id="browse_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Import", variant="primary", id="import_pdfs")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Import", variant="primary", id="import_pdfs")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#browse_files", DataTable).add_columns("Sel", "Name", "Size")

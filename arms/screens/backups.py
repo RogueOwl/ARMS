@@ -10,9 +10,10 @@ from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
+from textual.widgets import DataTable, Footer, Header, Input, Label, Static
 
 from arms import backup, system
+from arms.button import Button
 from arms.sortable import SortableDataTable
 
 
@@ -33,10 +34,10 @@ class BackupsScreen(Screen):
             # markup=False: shows file paths.
             yield Label("", id="backup_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Back Up Now", id="backup_now", variant="primary")
+                yield Button("Back Up &Now", id="backup_now", variant="primary")
                 if system.is_dedicated():
-                    yield Button("To USB...", id="usb_backup")
-                yield Button("Back", id="back")
+                    yield Button("To &USB...", id="usb_backup")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:

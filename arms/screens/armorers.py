@@ -11,9 +11,10 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static, Switch
+from textual.widgets import DataTable, Footer, Header, Input, Label, Select, Static, Switch
 
 from arms import auth, db
+from arms.button import Button
 from arms.sortable import SortableDataTable
 from arms.toggle import TextSwitch
 
@@ -30,8 +31,8 @@ class AddArmorerModal(ModalScreen[bool]):
                 yield TextSwitch(id="is_admin")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Add", variant="primary", id="add")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Add", variant="primary", id="add")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -82,8 +83,8 @@ class SetPasswordModal(ModalScreen[bool]):
             yield Input(placeholder="Confirm new password", password=True, id="confirm")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Save", variant="primary", id="save")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Save", variant="primary", id="save")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -123,7 +124,7 @@ class ConfirmModal(ModalScreen[bool]):
             yield Static(self.message, classes="stats")
             with Horizontal(classes="actions"):
                 yield Button(self.confirm_label, variant="error", id="confirm")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "confirm")
@@ -142,13 +143,13 @@ class ArmorersScreen(Screen):
             yield Label("", id="error", classes="error")
             yield Label("", id="status", classes="status")
             with Horizontal(classes="actions"):
-                yield Button("Change My Password", id="change_password", variant="primary")
-                yield Button("Back", id="back")
+                yield Button("&Change My Password", id="change_password", variant="primary")
+                yield Button("&Back", id="back")
             with Horizontal(classes="actions compact", id="admin_actions"):
-                yield Button("Add Armorer", id="add", variant="primary")
-                yield Button("Reset Password", id="reset_password")
-                yield Button("Toggle Admin", id="toggle_admin")
-                yield Button("(De)activate", id="toggle_active", variant="warning")
+                yield Button("&Add Armorer", id="add", variant="primary")
+                yield Button("&Reset Password", id="reset_password")
+                yield Button("&Toggle Admin", id="toggle_admin")
+                yield Button("(&De)activate", id="toggle_active", variant="warning")
             with Horizontal(classes="field-row", id="idle_row"):
                 yield Label("Log out when ARMS isn't used for:")
                 yield Select(
@@ -270,7 +271,7 @@ class ArmorersScreen(Screen):
                     ConfirmModal(
                         f"Deactivate '{user['username']}'? They will no longer be able to log in. "
                         "Their history is kept, and the account can be reactivated later.",
-                        "Deactivate",
+                        "&Deactivate",
                     ),
                     lambda ok: ok and self._set_active(user["id"], False),
                 )

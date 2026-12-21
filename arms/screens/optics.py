@@ -6,9 +6,10 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
+from textual.widgets import DataTable, Footer, Header, Input, Label, Select, Static
 
 from arms import db
+from arms.button import Button
 from arms.screens.history import OpticHistoryScreen
 from arms.screens.weapons import ConfirmDeleteModal
 from arms.sortable import FilterInput, SortableDataTable
@@ -25,8 +26,8 @@ class AddOpticModal(ModalScreen[bool]):
             yield Input(placeholder="Notes (optional)", id="notes")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Add", variant="primary", id="add")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Add", variant="primary", id="add")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -69,8 +70,8 @@ class EditOpticModal(ModalScreen[bool]):
             yield Input(value=self.optic_row["notes"] or "", placeholder="Notes", id="notes")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Save", variant="primary", id="save")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Save", variant="primary", id="save")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -105,8 +106,8 @@ class AssignOpticModal(ModalScreen[bool]):
             yield Select([], id="item", prompt="Select weapon")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Assign", variant="primary", id="assign")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Assign", variant="primary", id="assign")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         select = self.query_one("#item", Select)
@@ -147,15 +148,15 @@ class OpticsScreen(Screen):
             yield FilterInput("optics_table", "Filter by serial, type, or assigned weapon serial...")
             yield SortableDataTable(id="optics_table", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Add Optic", id="add", variant="primary")
-                yield Button("Edit Selected", id="edit")
-                yield Button("Delete Selected", id="delete", variant="error")
+                yield Button("&Add Optic", id="add", variant="primary")
+                yield Button("&Edit Selected", id="edit")
+                yield Button("&Delete Selected", id="delete", variant="error")
             # Two rows: seven buttons don't fit across an 80-column terminal.
             with Horizontal(classes="actions compact"):
-                yield Button("Assign to Weapon", id="assign")
-                yield Button("Unassign", id="unassign")
-                yield Button("View History", id="history")
-                yield Button("Back", id="back")
+                yield Button("Assign to &Weapon", id="assign")
+                yield Button("&Unassign", id="unassign")
+                yield Button("View &History", id="history")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:

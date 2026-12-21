@@ -5,9 +5,10 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Input, Label, Static
+from textual.widgets import Input, Label, Static
 
 from arms import auth, branding, db
+from arms.button import Button
 
 
 class LoginScreen(Screen):
@@ -23,7 +24,7 @@ class LoginScreen(Screen):
                 yield Input(placeholder="Username", id="username")
                 yield Input(placeholder="Password", password=True, id="password")
                 yield Label("", id="error", classes="error")
-                yield Button("Log In", variant="primary", id="login")
+                yield Button("&Log In", variant="primary", id="login")
 
     def on_mount(self) -> None:
         self.query_one("#username", Input).focus()

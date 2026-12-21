@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from pathlib import Path
 
 from textual import events
 from textual.app import App
+from textual.binding import Binding
 
 from arms import backup, branding, console, db, storage
+from arms.button import button_for_key
 from arms.screens.bootstrap import BootstrapScreen
 from arms.screens.dashboard import DashboardScreen
 from arms.screens.login import LoginScreen
@@ -31,6 +34,8 @@ class ArmsApp(App):
 
     CSS_PATH = "app.tcss"
     TITLE = "ARMS - Arms Room Management System"
+    # Only for the hint at the bottom of the screen; on_event() does the work.
+    BINDINGS = [Binding("alt+letter", "explain_shortcuts", "Underlined button", key_display="Alt+letter")]
 
     def __init__(self, db_path: Path | str = db.DEFAULT_DB_PATH, notice: str | None = None):
         super().__init__()
@@ -56,6 +61,9 @@ class ArmsApp(App):
         self.set_interval(1, self._check_idle)
         if self.notice:
             self.notify(self.notice, timeout=20, markup=False)
+
+    def action_explain_shortcuts(self) -> None:
+        self.notify("Hold Alt and press the underlined letter in a button to press it.")
 
     def login(self, user_row) -> None:
         self.current_user = dict(user_row)
@@ -94,6 +102,14 @@ class ArmsApp(App):
                 # Only answers the warning. It could otherwise press a button.
                 self._stop_idle_warning()
                 return
+        if isinstance(event, events.Key) and not event.is_forwarded and self.screen_stack:
+            # Here, so that a text box doesn't type the letter first.
+            button = button_for_key(self.screen, event)
+            if button is not None:
+                button.press()
+                return
+            if re.fullmatch(r"alt\+(shift\+)?\w", event.key):
+                return  # no such button here, but not meant as text either
         await super().on_event(event)
 
     def _check_idle(self) -> None:

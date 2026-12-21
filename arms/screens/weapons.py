@@ -7,9 +7,10 @@ import re
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static
+from textual.widgets import DataTable, Footer, Header, Input, Label, Static
 
 from arms import db
+from arms.button import Button
 from arms.sortable import FilterInput, SortableDataTable
 
 STATUS_LABELS = {
@@ -48,8 +49,8 @@ class AddWeaponModal(ModalScreen[bool]):
             yield Input(placeholder="Notes (optional)", id="notes")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Add", variant="primary", id="add")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Add", variant="primary", id="add")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -103,8 +104,8 @@ class EditWeaponModal(ModalScreen[bool]):
             yield Input(value=self.weapon_row["notes"] or "", placeholder="Notes", id="notes")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Save", variant="primary", id="save")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Save", variant="primary", id="save")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
@@ -138,8 +139,8 @@ class ConfirmDeleteModal(ModalScreen[bool]):
         with Vertical(classes="form-box"):
             yield Static(self.message, classes="stats")
             with Horizontal(classes="actions"):
-                yield Button("Delete", variant="error", id="confirm")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Delete", variant="error", id="confirm")
+                yield Button("&Cancel", id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "confirm")
@@ -154,11 +155,11 @@ class WeaponsScreen(Screen):
             yield FilterInput("weapons_table", "Filter by stock #, serial, or nomenclature...")
             yield SortableDataTable(id="weapons_table", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Add Weapon(s)", id="add", variant="primary")
-                yield Button("Edit Selected", id="edit")
-                yield Button("Delete Selected", id="delete", variant="error")
-                yield Button("View History", id="history")
-                yield Button("Back", id="back")
+                yield Button("&Add Weapon(s)", id="add", variant="primary")
+                yield Button("&Edit Selected", id="edit")
+                yield Button("&Delete Selected", id="delete", variant="error")
+                yield Button("View &History", id="history")
+                yield Button("&Back", id="back")
             yield Label("", id="error", classes="error")
         yield Footer()
 

@@ -15,9 +15,10 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Label, Select, Static
+from textual.widgets import DataTable, Footer, Header, Label, Select, Static
 
 from arms import db
+from arms.button import Button
 from arms.mal_report import TITLE, build_mal_pdf
 from arms.screens.personnel import format_personnel_display
 from arms.screens.print_modal import PrintModal
@@ -38,8 +39,8 @@ class AssignMALModal(ModalScreen[bool]):
             yield Select([], id="personnel", prompt="Select personnel")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Assign", variant="primary", id="assign")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Assign", variant="primary", id="assign")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         select = self.query_one("#personnel", Select)
@@ -88,12 +89,12 @@ class MALScreen(Screen):
             yield FilterInput("mal_table", "Filter by stock #, serial, or assigned name...")
             yield SortableDataTable(id="mal_table", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Assign", id="assign", variant="primary")
-                yield Button("Unassign", id="unassign")
+                yield Button("&Assign", id="assign", variant="primary")
+                yield Button("&Unassign", id="unassign")
             # Second row: four buttons in one run off an 80-column terminal.
             with Horizontal(classes="actions"):
-                yield Button("Print / PDF...", id="print_mal")
-                yield Button("Back", id="back")
+                yield Button("&Print / PDF...", id="print_mal")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:

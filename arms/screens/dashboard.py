@@ -6,12 +6,15 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Grid, Vertical
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Static
+from textual.widgets import Footer, Header, Static
 
 from arms import db, system
+from arms.button import Button
 
 
 class DashboardScreen(Screen):
+    plain_shortcuts = True  # see arms/button.py
+
     BINDINGS = [
         ("q", "logout", "Log out"),
         Binding("up", "move_focus(0, -1)", show=False),
@@ -25,23 +28,23 @@ class DashboardScreen(Screen):
         with Vertical(classes="panel", id="dashboard"):
             yield Static(id="summary", classes="stats")
             with Grid(classes="menu-grid"):
-                yield Button("Weapons", id="weapons")
-                yield Button("Sign Out", id="signout")
-                yield Button("Sign In", id="signin")
-                yield Button("Maintenance", id="maintenance")
-                yield Button("Optics", id="optics")
-                yield Button("MAL", id="mal")
-                yield Button("Personnel", id="personnel")
-                yield Button("DA 2062s", id="hand_receipts")
-                yield Button("DA 3749s", id="weapon_cards")
-                yield Button("Documents", id="documents")
-                yield Button("Armorers", id="armorers")
-                yield Button("Branding", id="branding")
-                yield Button("Printers", id="printers")
-                yield Button("Backups", id="backups")
+                yield Button("&Weapons", id="weapons")
+                yield Button("Sign &Out", id="signout")
+                yield Button("Sign &In", id="signin")
+                yield Button("&Maintenance", id="maintenance")
+                yield Button("Op&tics", id="optics")
+                yield Button("M&AL", id="mal")
+                yield Button("&Personnel", id="personnel")
+                yield Button("DA &2062s", id="hand_receipts")
+                yield Button("DA &3749s", id="weapon_cards")
+                yield Button("&Documents", id="documents")
+                yield Button("A&rmorers", id="armorers")
+                yield Button("&Branding", id="branding")
+                yield Button("Pri&nters", id="printers")
+                yield Button("Bac&kups", id="backups")
                 if system.is_dedicated():
-                    yield Button("System", id="system")
-                yield Button("Log Out", id="logout", variant="error")
+                    yield Button("&System", id="system")
+                yield Button("&Log Out", id="logout", variant="error")
         yield Footer()
 
     def on_screen_resume(self) -> None:

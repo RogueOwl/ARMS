@@ -8,10 +8,11 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual import events
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, OptionList, Select, Static
+from textual.widgets import DataTable, Footer, Header, Input, Label, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from arms import db
+from arms.button import Button
 from arms.screens.personnel import format_personnel_display, parse_rank_and_name
 from arms.sortable import FilterInput, SortableDataTable
 
@@ -37,8 +38,8 @@ class SignOutScreen(Screen):
                 yield Input(placeholder="Notes (optional)", id="notes")
                 yield Label("", id="error", classes="error")
                 with Horizontal(classes="actions"):
-                    yield Button("Sign Out", id="signout", variant="primary")
-                    yield Button("Back", id="back")
+                    yield Button("&Sign Out", id="signout", variant="primary")
+                    yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:

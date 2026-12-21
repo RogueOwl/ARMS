@@ -13,6 +13,9 @@ and a terminal - no desktop environment or GUI libraries required.
 - A terminal at least 80x24 (larger is more comfortable; forms scroll if
   your terminal is small - use Tab/Shift+Tab or the mouse wheel to reach
   controls that don't fit)
+- Every button has a keyboard shortcut: hold Alt and press the letter
+  underlined in it. On the Dashboard, the letter alone is enough. (A text
+  screen without a desktop shows the letter in another color instead.)
 
 ## Install
 

@@ -16,9 +16,10 @@ from textual.app import ComposeResult
 from textual.coordinate import Coordinate
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static, Switch
+from textual.widgets import DataTable, Footer, Header, Input, Label, Static, Switch
 
 from arms import documents, system
+from arms.button import Button
 from arms.screens.armorers import ConfirmModal
 from arms.screens.print_modal import PrintModal
 from arms.sortable import FilterInput, SortableDataTable
@@ -114,11 +115,11 @@ class ImportFileModal(ModalScreen[bool]):
             yield Label("", id="import_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
                 if dedicated:
-                    yield Button("From USB...", variant="primary", id="usb_import")
+                    yield Button("From &USB...", variant="primary", id="usb_import")
                 else:
-                    yield Button("Browse...", variant="primary", id="browse")
-                yield Button("Import File", id="import_file")
-                yield Button("Cancel", id="cancel")
+                    yield Button("&Browse...", variant="primary", id="browse")
+                yield Button("&Import File", id="import_file")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#usb_import" if system.is_dedicated() else "#browse").focus()
@@ -181,8 +182,8 @@ class RenameDocumentModal(ModalScreen["Path | None"]):
             # markup=False: shows file names.
             yield Label("", id="rename_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Rename", variant="primary", id="rename")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Rename", variant="primary", id="rename")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#new_name", Input).focus()
@@ -223,13 +224,13 @@ class DocumentsScreen(Screen):
             # markup=False: shows file names.
             yield Label("", id="documents_error", classes="error", markup=False)
             with Horizontal(classes="actions compact"):
-                yield Button("Print...", id="print_document", variant="primary")
+                yield Button("&Print...", id="print_document", variant="primary")
                 # From USB... is in the Import dialog: one more button here
                 # wouldn't fit across 80 columns.
-                yield Button("Rename...", id="rename_document")
-                yield Button("Import...", id="import_document")
-                yield Button("Delete", id="delete_document", variant="error")
-                yield Button("Back", id="back")
+                yield Button("&Rename...", id="rename_document")
+                yield Button("&Import...", id="import_document")
+                yield Button("&Delete", id="delete_document", variant="error")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -308,7 +309,7 @@ class DocumentsScreen(Screen):
             self.app.push_screen(PrintDocumentModal(path, data))
         elif button_id == "delete_document" and (path := self._selected()):
             self.app.push_screen(
-                ConfirmModal(f"Delete {escape(path.name)}? It can't be printed from ARMS again.", "Delete"),
+                ConfirmModal(f"Delete {escape(path.name)}? It can't be printed from ARMS again.", "&Delete"),
                 lambda confirmed: self._delete(path) if confirmed else None,
             )
 

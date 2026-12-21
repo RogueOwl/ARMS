@@ -16,9 +16,10 @@ from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, OptionList, Select, Static
+from textual.widgets import DataTable, Footer, Header, Input, Label, OptionList, Select, Static
 
 from arms import db, printing
+from arms.button import Button
 from arms.pdf import PAGE_HEIGHT, PDF
 from arms.screens.armorers import ConfirmModal
 from arms.sortable import SortableDataTable
@@ -53,8 +54,8 @@ class AddPrinterModal(ModalScreen[bool]):
             # markup=False: shows messages from the print system.
             yield Label("", id="print_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Add", variant="primary", id="add")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Add", variant="primary", id="add")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#driver_suggestions").display = False
@@ -198,13 +199,13 @@ class PrintersScreen(Screen):
             yield Label("", id="print_error", classes="error", markup=False)
             # Two rows: six buttons in one run off an 80-column terminal.
             with Horizontal(classes="actions"):
-                yield Button("Add...", id="add", variant="primary")
-                yield Button("Set Default", id="set_default")
-                yield Button("Test Page", id="test_page")
+                yield Button("&Add...", id="add", variant="primary")
+                yield Button("&Set Default", id="set_default")
+                yield Button("&Test Page", id="test_page")
             with Horizontal(classes="actions"):
-                yield Button("Resume", id="resume")
-                yield Button("Remove", id="remove", variant="error")
-                yield Button("Back", id="back")
+                yield Button("&Resume", id="resume")
+                yield Button("Re&move", id="remove", variant="error")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -286,7 +287,7 @@ class PrintersScreen(Screen):
                 ConfirmModal(
                     f"Remove printer '{escape(name)}' from this computer? Other programs "
                     "will no longer be able to use it, and its waiting jobs are cancelled.",
-                    "Remove",
+                    "Re&move",
                 ),
                 lambda ok: ok and self._start(f"{name} removed.", printing.remove_printer, name),
             )

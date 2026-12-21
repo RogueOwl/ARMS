@@ -7,9 +7,10 @@ from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Input, Label, Static, Switch
+from textual.widgets import Footer, Header, Input, Label, Static, Switch
 
 from arms import db
+from arms.button import Button
 from arms.screens.personnel import format_personnel_display
 from arms.selectable import CheckableDataTable, show_count
 from arms.sortable import FilterInput
@@ -42,8 +43,8 @@ class SignInScreen(Screen):
                 )
                 yield Label("", id="error", classes="error")
                 with Horizontal(classes="actions"):
-                    yield Button("Sign In", id="signin", variant="primary")
-                    yield Button("Back", id="back")
+                    yield Button("&Sign In", id="signin", variant="primary")
+                    yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -83,7 +84,7 @@ class SignInScreen(Screen):
         table.load_rows(rows)
 
     def on_checkable_data_table_checked_changed(self, event: CheckableDataTable.CheckedChanged) -> None:
-        show_count(self.query_one("#signin", Button), "Sign In", len(event.data_table.checked))
+        show_count(self.query_one("#signin", Button), "&Sign In", len(event.data_table.checked))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "back":

@@ -9,9 +9,10 @@ from pathlib import Path
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, Select, Static, Switch
+from textual.widgets import Input, Label, Select, Static, Switch
 
 from arms import db, printing, system
+from arms.button import Button
 from arms.toggle import TextSwitch
 
 
@@ -76,11 +77,11 @@ class PrintModal(ModalScreen[bool]):
             # markup=False: shows file paths and messages from the print system.
             yield Label("", id="print_error", classes="error", markup=False)
             with Horizontal(classes="actions compact"):
-                yield Button("Print", variant="primary", id="print", disabled=True)
-                yield Button("Save PDF", id="save_pdf")
+                yield Button("&Print", variant="primary", id="print", disabled=True)
+                yield Button("&Save PDF", id="save_pdf")
                 if system.is_dedicated():  # elsewhere, ARMS may not open drives
-                    yield Button("To USB...", id="usb_pdf")
-                yield Button("Cancel", id="cancel")
+                    yield Button("To &USB...", id="usb_pdf")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#pdf_path", Input).focus()

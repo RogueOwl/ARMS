@@ -8,6 +8,7 @@ gotcha" section for why app.run_test() uses a generous terminal size.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import ctypes
@@ -21,6 +22,7 @@ import time
 from pathlib import Path
 
 import pytest
+from textual import events
 from textual.widgets import Button, DataTable, Input, Label, Select, Static, Switch, TextArea
 
 from arms import auth as _auth
@@ -4372,3 +4374,111 @@ def test_browse_for_documents(monkeypatch, tmp_path):
 
     with _redirected_banner_path():
         asyncio.run(run())
+
+
+def test_every_button_has_a_shortcut():
+    """Each has one letter marked, that no other button on its screen has."""
+    screens = 0
+    for path in sorted((Path(__file__).parent.parent / "arms" / "screens").glob("*.py")):
+        for cls in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            letters = {}
+            for call in ast.walk(cls):
+                if not isinstance(call, ast.Call) or getattr(call.func, "id", "") != "Button":
+                    continue
+                if not isinstance(call.args[0], ast.Constant):
+                    continue  # given by whoever opens the dialog
+                label = call.args[0].value
+                assert label.count("&") == 1, f"{path.name}: {label!r} needs one &"
+                letter = label.partition("&")[2][:1].lower()
+                assert letter.isalnum(), f"{path.name}: {label!r}"
+                assert letter not in letters, f"{path.name}: {label!r} and {letters[letter]!r}"
+                letters[letter] = label
+            screens += bool(letters)
+    assert screens > 30
+
+
+def test_button_shortcuts(tmp_path):
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def press(key):
+                await pilot.press(key)
+                await pilot.pause()
+                # Letters shown underlined must be the ones that work.
+                buttons = [b for b in app.screen.query(Button) if b in app.screen.focus_chain]
+                for button in buttons:
+                    [span] = button.label.spans
+                    assert button.label.plain[span.start : span.end].lower() == button.shortcut
+                    assert "underline" in str(span.style)
+                shortcuts = [b.shortcut for b in buttons]
+                assert len(set(shortcuts)) == len(shortcuts)
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            dashboard = app.screen
+            person = _db.create_personnel(app.conn, "Jones")
+
+            # The Dashboard has nowhere to type, so the letter is enough there.
+            await press("p")
+            assert app.screen.__class__.__name__ == "PersonnelScreen"
+            box = app.screen.query_one("FilterInput", Input)
+            box.focus()
+            await press("b")
+            assert box.value == "b" and app.screen is not dashboard, "typed, as it's a text box"
+            box.value = ""
+            await press("alt+d")
+            assert box.value == "", "not typed as well"
+            assert _db.get_personnel(app.conn, person)["active"] == 0
+            # The button is another one now, with another letter.
+            await press("alt+s")
+            await press("alt+d")
+            assert _db.get_personnel(app.conn, person)["active"] == 0
+            await press("alt+shift+r")  # as with Caps Lock
+            assert _db.get_personnel(app.conn, person)["active"] == 1
+
+            # Only the dialog on top answers.
+            await press("alt+a")
+            assert app.screen.__class__.__name__ == "AddPersonnelModal"
+            await press("alt+b")
+            assert app.screen.__class__.__name__ == "AddPersonnelModal"
+            app.screen.query_one("#full_name", Input).focus()
+            app.post_message(events.Key("alt+x", "x"))  # with its letter, as terminals send it
+            await pilot.pause()
+            assert app.screen.query_one("#full_name", Input).value == "", "not typed, without a button for it"
+            await press("alt+c")
+            await press("alt+b")
+            assert app.screen is dashboard
+
+            # A disabled button stays off.
+            app.screen.query_one("#weapons", Button).disabled = True
+            await press("w")
+            assert app.screen is dashboard
+            await press("3")
+            assert app.screen.__class__.__name__ == "WeaponCardsScreen"
+            await press("alt+b")
+            await press("alt+l")
+            assert app.current_user is None
+
+    with _redirected_banner_path():
+        asyncio.run(run())
+
+
+def test_alt_keys_reach_the_buttons():
+    """Terminals send Alt+B as Escape and B, which Textual takes for Ctrl+Left."""
+    from textual import _ansi_sequences
+    from textual._xterm_parser import XTermParser
+
+    from arms import console
+
+    keys = dict(_ansi_sequences.ANSI_SEQUENCES_KEYS)
+    try:
+        console._free_alt_keys()
+        for key in "abcdefghijklmnopqrstuvwxyz23":
+            parser = XTermParser()
+            sent = [*parser.feed("\x1b" + key), *parser.feed("")]
+            assert [e.key for e in sent] == [f"alt+{key}"]
+    finally:
+        _ansi_sequences.ANSI_SEQUENCES_KEYS.update(keys)

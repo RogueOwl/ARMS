@@ -7,15 +7,14 @@ from textual import events
 from textual.binding import Binding
 from textual.coordinate import Coordinate
 from textual.message import Message
-from textual.widgets import Button
 
+from arms.button import Button
 from arms.sortable import SortableDataTable
 
 
 def show_count(button: Button, label: str, count: int) -> None:
     """Label a button with how many ticked rows it will act on, if any."""
     button.label = f"{label} ({count})" if count else label
-    button.refresh(layout=True)  # or it keeps its width and cuts the count off
 
 
 class CheckableDataTable(SortableDataTable):

@@ -13,9 +13,10 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static, Switch
+from textual.widgets import DataTable, Footer, Header, Input, Label, Select, Static, Switch
 
 from arms import da2062, db
+from arms.button import Button
 from arms.screens.personnel import format_personnel_display
 from arms.screens.print_modal import PrintModal
 from arms.screens.weapons import STATUS_LABELS
@@ -64,8 +65,8 @@ class ReceiptItemModal(ModalScreen[bool]):
             )
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Save", id="save", variant="primary")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Save", id="save", variant="primary")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         # Placeholders disappear once a box is filled in, so label them too.
@@ -122,8 +123,8 @@ class MaterialNumbersModal(ModalScreen[None]):
             yield Label("", id="error", classes="error")
             yield Label("", id="status", classes="status", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Save", id="save", variant="primary")
-                yield Button("Done", id="done")
+                yield Button("&Save", id="save", variant="primary")
+                yield Button("&Done", id="done")
 
     def on_mount(self) -> None:
         self._load_types()
@@ -182,8 +183,8 @@ class HandReceiptsScreen(Screen):
             yield FilterInput("receipt_weapons", "Filter by stock #, serial, nomenclature, name, or optic...")
             yield CheckableDataTable(id="receipt_weapons", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Select All", id="select_all")
-                yield Button("Select None", id="select_none")
+                yield Button("Select &All", id="select_all")
+                yield Button("Select &None", id="select_none")
             yield Label("FROM:")
             yield Input(
                 db.get_setting(self.app.conn, _FROM_SETTING),
@@ -196,14 +197,14 @@ class HandReceiptsScreen(Screen):
             yield Label("Additional items (Space to include or leave out):")
             yield CheckableDataTable(id="extra_items", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Add Item...", id="add_item")
-                yield Button("Edit Item...", id="edit_item")
-                yield Button("Remove Item", id="remove_item")
+                yield Button("A&dd Item...", id="add_item")
+                yield Button("&Edit Item...", id="edit_item")
+                yield Button("&Remove Item", id="remove_item")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Print / PDF...", id="print_receipts", variant="primary")
-                yield Button("Material Numbers...", id="material_numbers")
-                yield Button("Back", id="back")
+                yield Button("&Print / PDF...", id="print_receipts", variant="primary")
+                yield Button("&Material Numbers...", id="material_numbers")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:

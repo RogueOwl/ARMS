@@ -95,6 +95,14 @@ Tables that list weapons (`WeaponsScreen`, `SignOutScreen`, `SignInScreen`, `Mai
 
 Sorting moves rows to new positions, so anything that refers to a row must use its key, never its position. `tests/test_smoke.py::test_maintenance_batch_select_survives_header_sort` and `..._survives_keyboard_sort` guard that: an earlier position-based version silently sent the wrong weapons to maintenance after a sort.
 
+## Button shortcuts
+
+Every button has a shortcut: Alt and the underlined letter of its label, or just the letter on the Dashboard (`plain_shortcuts`), where there's nowhere to type. Elsewhere a letter alone does nothing on purpose, as some buttons act at once (Deactivate).
+- Use `Button` from `arms/button.py`, not Textual's, and mark the letter with `&` (`"Sign &Out"`), also in labels set later, passed to `show_count()` or given to `ConfirmModal`. It must be unique in its screen; keep Back B, Cancel C, Save S, Add A, Edit E, Delete D, Print P. `test_every_button_has_a_shortcut` checks the labels written in a class's own `Button(...)` calls, but not those set later.
+- `ArmsApp.on_event()` handles the key before the focused widget, or a text box would type the letter as well. Only the top screen's visible, enabled buttons (its focus chain) answer. Alt with any other letter is ignored, not typed.
+- Terminals send Alt+B as Escape and B, which Textual reads as Ctrl+Left, and Alt+2 as a trademark sign. `console._free_alt_keys()` removes those from its key table.
+- The Linux console can't underline; the kernel shows such letters in another color (`/sys/module/vt/parameters/underline`, normally cyan).
+
 ## Filter boxes
 
 Every table listing weapons, optics, or personnel (Weapons, Optics, Personnel, MAL, Sign Out, Sign In, and both Maintenance tables) has a `FilterInput` (`arms/sortable.py`) right above it, bound to the table by id. It filters on every keystroke (`Input.Changed`), with a case-insensitive substring match. Enter or Down in the box moves focus to the table, and `/` in the table moves it back to the box. Filtering lives in `SortableDataTable` itself. Screens populate these tables with `table.load_rows([(cells, key, search_text), ...])`, not `clear()`/`add_row()`/`reset_sort_state()` (`load_rows` does all three). `search_text` is how each screen decides which fields are searchable: stock #/serial/nomenclature for weapons, plus the personnel name on Sign In and MAL, and name/rank/section for personnel. The table keeps the full row list, and `set_filter()` rebuilds the visible rows from it, re-applies the current sort, restores the cursor row if it's still visible, then posts `SortableDataTable.Filtered`. The filter text survives a reload, because `load_rows` re-applies it.

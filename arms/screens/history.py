@@ -7,9 +7,10 @@ from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, DataTable, Footer, Header, Static
+from textual.widgets import DataTable, Footer, Header, Static
 
 from arms import db
+from arms.button import Button
 from arms.screens.personnel import format_personnel_display
 from arms.sortable import SortableDataTable
 
@@ -31,7 +32,7 @@ class HistoryScreen(Screen):
             yield Static("Service history:", classes="stats")
             yield SortableDataTable(id="service_history", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Back", id="back")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -106,7 +107,7 @@ class OpticHistoryScreen(Screen):
             yield Static(id="unrecorded", classes="stats")
             yield SortableDataTable(id="optic_history", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Back", id="back")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:

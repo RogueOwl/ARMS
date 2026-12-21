@@ -5,9 +5,10 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Input, Label, Static
+from textual.widgets import Input, Label, Static
 
 from arms import auth, branding, db
+from arms.button import Button
 
 
 class BootstrapScreen(Screen):
@@ -20,7 +21,7 @@ class BootstrapScreen(Screen):
                 yield Input(placeholder="Password", password=True, id="password")
                 yield Input(placeholder="Confirm password", password=True, id="confirm")
                 yield Label("", id="error", classes="error")
-                yield Button("Create Account", variant="primary", id="create")
+                yield Button("&Create Account", variant="primary", id="create")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id != "create":

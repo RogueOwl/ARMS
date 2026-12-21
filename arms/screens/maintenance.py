@@ -5,9 +5,10 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, Footer, Header, Input, Label, Static
+from textual.widgets import Footer, Header, Input, Label, Static
 
 from arms import db
+from arms.button import Button
 from arms.selectable import CheckableDataTable, show_count
 from arms.sortable import FilterInput
 
@@ -33,8 +34,8 @@ class OpenServiceModal(ModalScreen[bool]):
             yield Input(placeholder="Performed by (shop/technician, optional)", id="performed_by")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions"):
-                yield Button("Send", variant="primary", id="send")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Send", variant="primary", id="send")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#opened_at", Input).value = db.now_str()
@@ -86,8 +87,8 @@ class CloseServiceModal(ModalScreen[bool]):
             yield Input(placeholder="Closed on (YYYY-MM-DD)", id="closed_at")
             yield Input(placeholder="Resolution notes", id="resolution")
             with Horizontal(classes="actions"):
-                yield Button("Return to Service", variant="primary", id="close")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Return to Service", variant="primary", id="close")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#closed_at", Input).value = db.now_str()
@@ -132,7 +133,7 @@ class MaintenanceScreen(Screen):
             yield FilterInput("weapons_table", "Filter by stock #, serial, or nomenclature...")
             yield CheckableDataTable(id="weapons_table", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Send to Maintenance", id="send", variant="primary")
+                yield Button("&Send to Maintenance", id="send", variant="primary")
 
             yield Static(
                 "Open service records (Space selects several, to return together):",
@@ -141,8 +142,8 @@ class MaintenanceScreen(Screen):
             yield FilterInput("service_table", "Filter by stock #, serial, or nomenclature...")
             yield CheckableDataTable(id="service_table", cursor_type="row")
             with Horizontal(classes="actions"):
-                yield Button("Return to Service", id="return", variant="primary")
-                yield Button("Back", id="back")
+                yield Button("&Return to Service", id="return", variant="primary")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -196,8 +197,8 @@ class MaintenanceScreen(Screen):
 
     def on_checkable_data_table_checked_changed(self, event: CheckableDataTable.CheckedChanged) -> None:
         button_id, label = {
-            "weapons_table": ("send", "Send to Maintenance"),
-            "service_table": ("return", "Return to Service"),
+            "weapons_table": ("send", "&Send to Maintenance"),
+            "service_table": ("return", "&Return to Service"),
         }[event.data_table.id]
         show_count(self.query_one(f"#{button_id}", Button), label, len(event.data_table.checked))
 

@@ -18,9 +18,10 @@ from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, OptionList, Select, Static
+from textual.widgets import DataTable, Footer, Header, Input, Label, OptionList, Select, Static
 
 from arms import documents, system
+from arms.button import Button
 from arms.screens.armorers import ConfirmModal
 from arms.screens.file_browser import HELP, BrowserTable, FolderBrowsing
 from arms.sortable import SortableDataTable
@@ -67,14 +68,14 @@ class SystemScreen(_SystemActions, Screen):
             yield Static("Looking up this computer's details...", id="overview", classes="stats", markup=False)
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions compact"):
-                yield Button("Network...", id="network")
-                yield Button("Date and Time...", id="clock")
-                yield Button("Back Up to USB...", id="usb_backup")
-                yield Button("Updates...", id="updates")
+                yield Button("&Network...", id="network")
+                yield Button("&Date and Time...", id="clock")
+                yield Button("Back Up to &USB...", id="usb_backup")
+                yield Button("U&pdates...", id="updates")
             with Horizontal(classes="actions"):
-                yield Button("Restart", id="restart", variant="warning")
-                yield Button("Shut Down", id="shut_down", variant="error")
-                yield Button("Back", id="back")
+                yield Button("&Restart", id="restart", variant="warning")
+                yield Button("&Shut Down", id="shut_down", variant="error")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -112,9 +113,9 @@ class SystemScreen(_SystemActions, Screen):
         elif button_id == "usb_backup":
             self.app.push_screen(UsbBackupModal())
         elif button_id == "restart":
-            self._confirm("Restart the computer now?", "Restart", "Restarting...", system.restart)
+            self._confirm("Restart the computer now?", "&Restart", "Restarting...", system.restart)
         elif button_id == "shut_down":
-            self._confirm("Shut down the computer now?", "Shut Down", "Shutting down...", system.shut_down)
+            self._confirm("Shut down the computer now?", "&Shut Down", "Shutting down...", system.shut_down)
 
     def _confirm(self, question: str, label: str, message: str, function) -> None:
         self.app.push_screen(
@@ -148,8 +149,8 @@ class ClockModal(_SystemActions, ModalScreen[None]):
             yield OptionList(id="timezone_suggestions")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Save", variant="primary", id="save")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Save", variant="primary", id="save")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#timezone_suggestions").display = False
@@ -248,7 +249,7 @@ class _UsbSaveModal(_SystemActions, ModalScreen[bool]):
     the new file's name."""
 
     explanation = ""
-    button = "Save"
+    button = "&Save"
     progress = "Saving. Don't unplug it yet..."
 
     def save(self, drive: system.UsbDrive) -> str:
@@ -266,8 +267,8 @@ class _UsbSaveModal(_SystemActions, ModalScreen[bool]):
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
                 yield Button(self.button, variant="primary", id="save_to_usb")
-                yield Button("Look Again", id="look_again")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Look Again", id="look_again")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self._drives: dict[str, system.UsbDrive] = {}
@@ -309,7 +310,7 @@ class UsbBackupModal(_UsbSaveModal):
         "Copy the database to a USB drive or phone. It holds the roster and everything else "
         "in ARMS, so keep the copy somewhere safe."
     )
-    button = "Back Up"
+    button = "Back &Up"
     progress = "Backing up. Don't unplug it yet..."
 
     def save(self, drive: system.UsbDrive) -> str:
@@ -351,9 +352,9 @@ class UsbImportModal(FolderBrowsing, _SystemActions, ModalScreen[bool]):
             yield BrowserTable(id="browse_files", cursor_type="row")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Import", variant="primary", id="import_pdfs")
-                yield Button("Look Again", id="look_again")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Import", variant="primary", id="import_pdfs")
+                yield Button("&Look Again", id="look_again")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#browse_files", DataTable).add_columns("Sel", "Name", "Size")
@@ -518,10 +519,10 @@ class UpdateModal(_SystemActions, ModalScreen[None]):
             yield Select([("Linux updates", "linux")], value="linux", allow_blank=False, id="source")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Install", variant="primary", id="install")
-                yield Button("Restart Now", variant="primary", id="restart")
-                yield Button("Look Again", id="look_again")
-                yield Button("Close", id="close")
+                yield Button("&Install", variant="primary", id="install")
+                yield Button("&Restart Now", variant="primary", id="restart")
+                yield Button("&Look Again", id="look_again")
+                yield Button("&Close", id="close")
 
     def on_mount(self) -> None:
         self.query_one("#restart").display = False
@@ -614,13 +615,13 @@ class NetworkScreen(_SystemActions, Screen):
             yield Label("", id="system_error", classes="error", markup=False)
             # Two rows: six buttons in one run off an 80-column terminal.
             with Horizontal(classes="actions"):
-                yield Button("Wi-Fi...", id="wifi", variant="primary")
-                yield Button("Address...", id="address")
-                yield Button("Forget Wi-Fi", id="forget")
+                yield Button("&Wi-Fi...", id="wifi", variant="primary")
+                yield Button("&Address...", id="address")
+                yield Button("&Forget Wi-Fi", id="forget")
             with Horizontal(classes="actions"):
-                yield Button("Refresh", id="refresh")
-                yield Button("Turn On SSH", id="ssh")
-                yield Button("Back", id="back")
+                yield Button("&Refresh", id="refresh")
+                yield Button("Turn On &SSH", id="ssh")
+                yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -640,7 +641,7 @@ class NetworkScreen(_SystemActions, Screen):
         )
         button = self.query_one("#ssh", Button)
         button.display = self._ssh is not None
-        button.label = "Turn Off SSH" if self._ssh else "Turn On SSH"
+        button.label = "Turn Off &SSH" if self._ssh else "Turn On &SSH"
         worked, devices = await self._perform("", system.network_devices)
         if worked:
             self._show(devices)
@@ -710,20 +711,20 @@ class NetworkScreen(_SystemActions, Screen):
                 return
             self.app.push_screen(
                 ConfirmModal(
-                    f"Disconnect from '{escape(device.connection)}' and forget its password?", "Forget"
+                    f"Disconnect from '{escape(device.connection)}' and forget its password?", "&Forget"
                 ),
                 lambda ok: ok and self.run_worker(self._forget(device)),
             )
 
     def _toggle_ssh(self) -> None:
         if self._ssh:
-            question, label = "Turn off remote login (SSH)? Anyone using it now may be cut off.", "Turn Off"
+            question, label = "Turn off remote login (SSH)? Anyone using it now may be cut off.", "&Turn Off"
         else:
             question = (
                 "Turn on remote login (SSH)? Anyone on the network who knows the password of one of "
                 "this computer's Linux accounts can then log in. ARMS accounts don't count."
             )
-            label = "Turn On"
+            label = "&Turn On"
         self.app.push_screen(
             ConfirmModal(question, label),
             lambda ok: ok and self.run_worker(self._set_ssh(not self._ssh)),
@@ -763,10 +764,10 @@ class WifiModal(_SystemActions, ModalScreen[bool]):
             yield Input(placeholder="Password (blank if it has none)", password=True, id="password")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Turn On", variant="primary", id="turn_on")
-                yield Button("Connect", variant="primary", id="connect")
-                yield Button("Show Password", id="show_password")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Turn On", variant="primary", id="turn_on")
+                yield Button("C&onnect", variant="primary", id="connect")
+                yield Button("S&how Password", id="show_password")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self._update_fields()
@@ -815,7 +816,7 @@ class WifiModal(_SystemActions, ModalScreen[bool]):
         elif event.button.id == "show_password":
             password = self.query_one("#password", Input)
             password.password = not password.password
-            event.button.label = "Show Password" if password.password else "Hide Password"
+            event.button.label = "S&how Password" if password.password else "&Hide Password"
         else:
             self._submit()
 
@@ -867,8 +868,8 @@ class AddressModal(_SystemActions, ModalScreen[bool]):
             yield Input(self.device.dns, placeholder="DNS servers (optional)", id="dns")
             yield Label("", id="system_error", classes="error", markup=False)
             with Horizontal(classes="actions"):
-                yield Button("Save", variant="primary", id="save")
-                yield Button("Cancel", id="cancel")
+                yield Button("&Save", variant="primary", id="save")
+                yield Button("&Cancel", id="cancel")
 
     def on_mount(self) -> None:
         self._show_fields()

@@ -21,6 +21,7 @@ _REPLACED_BORDERS = (
 def adapt_to_terminal() -> None:
     """Switch Textual to characters that suit this terminal. Has to run before
     anything is drawn, and affects every Textual app in this process."""
+    _free_alt_keys()
     # Textual has no setting for this. If an update moves these, ARMS should
     # still start; test_console_characters notices.
     try:
@@ -30,6 +31,17 @@ def adapt_to_terminal() -> None:
             use_xterm_characters()
     except (ImportError, AttributeError, KeyError):
         pass
+
+
+def _free_alt_keys() -> None:
+    """Textual reads Alt and some keys as what a Mac means by them: Alt+B as
+    Ctrl+Left, Alt+2 as a trademark sign. ARMS uses them for its buttons."""
+    try:
+        from textual._ansi_sequences import ANSI_SEQUENCES_KEYS
+    except ImportError:
+        return
+    for key in "abcdefghijklmnopqrstuvwxyz0123456789":
+        ANSI_SEQUENCES_KEYS.pop(f"\x1b{key}", None)
 
 
 def use_basic_characters() -> None:
