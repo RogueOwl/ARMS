@@ -11,6 +11,7 @@ of the wrong color next to them.
 from __future__ import annotations
 
 import os
+import re
 
 # "round" is because the font built into Linux has no round corners.
 _REPLACED_BORDERS = (
@@ -22,6 +23,7 @@ def adapt_to_terminal() -> None:
     """Switch Textual to characters that suit this terminal. Has to run before
     anything is drawn, and affects every Textual app in this process."""
     _free_alt_keys()
+    _keep_alt()
     # Textual has no setting for this. If an update moves these, ARMS should
     # still start; test_console_characters notices.
     try:
@@ -42,6 +44,29 @@ def _free_alt_keys() -> None:
         return
     for key in "abcdefghijklmnopqrstuvwxyz0123456789":
         ANSI_SEQUENCES_KEYS.pop(f"\x1b{key}", None)
+
+
+def _keep_alt() -> None:
+    """Terminals with the kitty keyboard protocol may also say which text a key
+    types, and Textual then ignores Alt. Konsole does that for Alt+B too, which
+    ends up as just B. Leave the text out where it's only the key's own letter."""
+    try:
+        from textual._xterm_parser import XTermParser
+
+        parse = XTermParser._parse_extended_key
+    except (ImportError, AttributeError):
+        return
+
+    def parse_extended_key(self, sequence: str):
+        match = re.fullmatch(r"\x1b\[(\d+);(\d+);(\d+)u", sequence)
+        if match:
+            key, modifiers, text = (int(number) for number in match.groups())
+            # The modifiers are bits, plus 1. 2 is Alt.
+            if (modifiers - 1) & 2 and chr(key).lower() == chr(text).lower():
+                sequence = f"\x1b[{key};{modifiers}u"
+        return parse(self, sequence)
+
+    XTermParser._parse_extended_key = parse_extended_key
 
 
 def use_basic_characters() -> None:

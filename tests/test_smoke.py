@@ -4466,19 +4466,32 @@ def test_button_shortcuts(tmp_path):
         asyncio.run(run())
 
 
-def test_alt_keys_reach_the_buttons():
-    """Terminals send Alt+B as Escape and B, which Textual takes for Ctrl+Left."""
+def test_alt_keys_reach_the_buttons(monkeypatch):
+    """However the terminal sends them. Textual takes Escape and B for
+    Ctrl+Left, and what Konsole sends for just B."""
     from textual import _ansi_sequences
     from textual._xterm_parser import XTermParser
 
     from arms import console
 
-    keys = dict(_ansi_sequences.ANSI_SEQUENCES_KEYS)
+    def keys(sequence):
+        parser = XTermParser()
+        return [e.key for e in (*parser.feed(sequence), *parser.feed(""))]
+
+    # Put back afterwards.
+    monkeypatch.setattr(XTermParser, "_parse_extended_key", XTermParser._parse_extended_key)
+    table = dict(_ansi_sequences.ANSI_SEQUENCES_KEYS)
     try:
         console._free_alt_keys()
+        console._keep_alt()
         for key in "abcdefghijklmnopqrstuvwxyz23":
-            parser = XTermParser()
-            sent = [*parser.feed("\x1b" + key), *parser.feed("")]
-            assert [e.key for e in sent] == [f"alt+{key}"]
+            code = ord(key)
+            assert keys(f"\x1b{key}") == [f"alt+{key}"]
+            assert keys(f"\x1b[{code};3u") == [f"alt+{key}"]
+            assert keys(f"\x1b[{code};3;{code}u") == [f"alt+{key}"], "Konsole"
+            assert keys(f"\x1b[{code};1;{code}u") == [key], "without Alt"
+        assert keys("\x1b[114;4;82u") == ["alt+shift+r"]
+        assert keys("\x1b[114;67;82u") == ["alt+r"], "with Caps Lock"
+        assert keys("\x1b[113;3;64u") == ["at"], "Alt that types another character still does"
     finally:
-        _ansi_sequences.ANSI_SEQUENCES_KEYS.update(keys)
+        _ansi_sequences.ANSI_SEQUENCES_KEYS.update(table)
