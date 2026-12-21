@@ -1691,6 +1691,61 @@ async def _run_merge_personnel():
             assert table.row_count == 2
 
 
+def test_inactive_personnel_table():
+    with _redirected_banner_path():
+        asyncio.run(_run_inactive_personnel_table())
+
+
+async def _run_inactive_personnel_table():
+    """Inactive people have their own table, which a button swaps to."""
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.screen.query_one("#username", Input).value = "alice"
+            app.screen.query_one("#password", Input).value = "secretpass"
+            app.screen.query_one("#confirm", Input).value = "secretpass"
+            await _press(app, pilot, "create")
+            jones = _db.create_personnel(app.conn, "Jones", "PFC", "")
+            smith = _db.create_personnel(app.conn, "Smith", "CPT", "")
+            _db.set_personnel_active(app.conn, smith, False)
+
+            await _press(app, pilot, "personnel")
+            active = app.screen.query_one("#personnel_table", DataTable)
+            inactive = app.screen.query_one("#inactive_table", DataTable)
+            swap = app.screen.query_one("#show_inactive", Button)
+            toggle = app.screen.query_one("#toggle", Button)
+
+            def people(table):
+                return {int(key.value) for key in table.rows}
+
+            assert active.display and not inactive.display
+            assert people(active) == {jones} and people(inactive) == {smith}
+            assert str(swap.label) == "Show Inactive (1)"
+            assert str(toggle.label) == "Deactivate"
+
+            await _press(app, pilot, "toggle")
+            assert people(active) == set() and people(inactive) == {jones, smith}
+
+            await _press(app, pilot, "show_inactive")
+            assert inactive.display and not active.display
+            assert [f.table_id for f in app.screen.query("FilterInput") if f.display] == ["inactive_table"]
+            assert str(swap.label) == "Show Active (0)"
+            assert str(toggle.label) == "Reactivate"
+            assert app.screen.query_one("#back", Button).region.right <= 80
+
+            # The buttons act on the table being shown, and its filter.
+            app.screen.query("FilterInput").last(Input).value = "smith"
+            await pilot.pause()
+            assert people(inactive) == {smith}
+            await _press(app, pilot, "toggle")
+            assert _db.get_personnel(app.conn, smith)["active"] == 1
+            assert _db.get_personnel(app.conn, jones)["active"] == 0
+
+            await _press(app, pilot, "show_inactive")
+            assert active.display and not inactive.display
+            assert people(active) == {smith}
+
+
 @contextlib.contextmanager
 def _fake_cups(folder: Path):
     """Puts stand-in CUPS commands first on PATH. Every test that prints or

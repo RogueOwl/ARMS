@@ -7,7 +7,7 @@ import re
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
+from textual.widgets import Button, Footer, Header, Input, Label, Select, Static
 
 from arms import db
 from arms.sortable import FilterInput, SortableDataTable
@@ -153,45 +153,72 @@ class MergePersonnelModal(ModalScreen[bool]):
 
 
 class PersonnelScreen(Screen):
+    """Active and inactive people are in separate tables, one shown at a time."""
+
     BINDINGS = [("escape", "go_back", "Back")]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._show_inactive = False
 
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel"):
-            yield FilterInput("personnel_table", "Filter by name, rank, or section...")
-            yield SortableDataTable(id="personnel_table", cursor_type="row")
+            yield Static("Active personnel", id="personnel_title")
+            for table_id in ("personnel_table", "inactive_table"):
+                yield FilterInput(table_id, "Filter by name, rank, or section...")
+                yield SortableDataTable(id=table_id, cursor_type="row")
             with Horizontal(classes="actions"):
                 yield Button("Add Personnel", id="add", variant="primary")
                 yield Button("Edit Selected", id="edit")
-                yield Button("Toggle Active", id="toggle")
+                yield Button("Deactivate", id="toggle")
             # Second row: five buttons in one run off an 80-column terminal.
             with Horizontal(classes="actions"):
                 yield Button("Merge Into...", id="merge", variant="warning")
+                yield Button("Show Inactive", id="show_inactive")
                 yield Button("Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
-        table = self.query_one("#personnel_table", DataTable)
-        table.add_columns("ID", "Name", "Rank", "Section", "Active")
+        for table in self.query(SortableDataTable):
+            table.add_columns("ID", "Name", "Rank", "Section")
         self._reload()
 
     def on_screen_resume(self) -> None:
         self._reload()
 
+    def _table(self) -> SortableDataTable:
+        """The table being shown."""
+        table_id = "inactive_table" if self._show_inactive else "personnel_table"
+        return self.query_one(f"#{table_id}", SortableDataTable)
+
     def _reload(self) -> None:
-        table = self.query_one("#personnel_table", SortableDataTable)
-        rows = []
+        active, inactive = [], []
         for p in db.list_personnel(self.app.conn, active_only=False):
-            cells = (
-                str(p["id"]), p["full_name"], p["rank"] or "", p["section"] or "",
-                "Yes" if p["active"] else "No",
-            )
+            cells = (str(p["id"]), p["full_name"], p["rank"] or "", p["section"] or "")
             search = " ".join((p["full_name"], p["rank"] or "", p["section"] or ""))
-            rows.append((cells, str(p["id"]), search))
-        table.load_rows(rows)
+            (active if p["active"] else inactive).append((cells, str(p["id"]), search))
+        self.query_one("#personnel_table", SortableDataTable).load_rows(active)
+        self.query_one("#inactive_table", SortableDataTable).load_rows(inactive)
+
+        shown = self._table()
+        for table in self.query(SortableDataTable):
+            table.display = table is shown
+        for filter_input in self.query(FilterInput):
+            filter_input.display = filter_input.table_id == shown.id
+        self.query_one("#personnel_title", Static).update(
+            "Inactive personnel" if self._show_inactive else "Active personnel"
+        )
+        self.query_one("#toggle", Button).label = (
+            "Reactivate" if self._show_inactive else "Deactivate"
+        )
+        self.query_one("#show_inactive", Button).label = (
+            f"Show Active ({len(active)})" if self._show_inactive
+            else f"Show Inactive ({len(inactive)})"
+        )
 
     def _selected_personnel(self):
-        table = self.query_one("#personnel_table", DataTable)
+        table = self._table()
         if table.row_count == 0:
             return None
         row_key, _ = table.coordinate_to_cell_key(table.cursor_coordinate)
@@ -209,8 +236,15 @@ class PersonnelScreen(Screen):
         elif event.button.id == "toggle":
             person = self._selected_personnel()
             if person is not None:
-                db.set_personnel_active(self.app.conn, person["id"], not person["active"])
+                # What the button says, even if another account has just
+                # changed this person.
+                db.set_personnel_active(self.app.conn, person["id"], self._show_inactive)
                 self._reload()
+                state = "active" if self._show_inactive else "inactive"
+                self.app.notify(f"{person['full_name']} is now {state}.", markup=False)
+        elif event.button.id == "show_inactive":
+            self._show_inactive = not self._show_inactive
+            self._reload()
         elif event.button.id == "merge":
             person = self._selected_personnel()
             if person is not None:
