@@ -1708,6 +1708,13 @@ async def _run_inactive_personnel_table():
             jones = _db.create_personnel(app.conn, "Jones", "PFC", "")
             smith = _db.create_personnel(app.conn, "Smith", "CPT", "")
             _db.set_personnel_active(app.conn, smith, False)
+            weapons = [_db.create_weapon(app.conn, f"R{n}", f"SN-{n}", "M4") for n in range(3)]
+            other = _db.create_personnel(app.conn, "Brown", "SGT", "")
+            for weapon, person in zip(weapons, (jones, jones, other)):
+                _db.assign_personnel(app.conn, weapon, person)
+
+            def mal():
+                return [_db.get_weapon(app.conn, w)["assigned_personnel_id"] for w in weapons]
 
             await _press(app, pilot, "personnel")
             active = app.screen.query_one("#personnel_table", DataTable)
@@ -1719,17 +1726,20 @@ async def _run_inactive_personnel_table():
                 return {int(key.value) for key in table.rows}
 
             assert active.display and not inactive.display
-            assert people(active) == {jones} and people(inactive) == {smith}
+            assert people(active) == {jones, other} and people(inactive) == {smith}
             assert str(swap.label) == "Show Inactive (1)"
             assert str(toggle.label) == "Deactivate"
 
+            # Deactivating someone takes them, and nobody else, off the MAL.
+            active.move_cursor(row=active.get_row_index(str(jones)))
             await _press(app, pilot, "toggle")
-            assert people(active) == set() and people(inactive) == {jones, smith}
+            assert people(active) == {other} and people(inactive) == {jones, smith}
+            assert mal() == [None, None, other]
 
             await _press(app, pilot, "show_inactive")
             assert inactive.display and not active.display
             assert [f.table_id for f in app.screen.query("FilterInput") if f.display] == ["inactive_table"]
-            assert str(swap.label) == "Show Active (0)"
+            assert str(swap.label) == "Show Active (1)"
             assert str(toggle.label) == "Reactivate"
             assert app.screen.query_one("#back", Button).region.right <= 80
 
@@ -1743,7 +1753,7 @@ async def _run_inactive_personnel_table():
 
             await _press(app, pilot, "show_inactive")
             assert active.display and not inactive.display
-            assert people(active) == {smith}
+            assert people(active) == {smith, other}
 
 
 @contextlib.contextmanager

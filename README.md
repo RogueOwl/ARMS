@@ -291,7 +291,8 @@ all see the same records, once they're in the `arms` group (see "Data").
   Personnel screen. That field locks itself (and clears) once you pick
   someone from the dropdown above it instead, so the two don't conflict.
   People you've made inactive are in a separate table, which **Show
-  Inactive** swaps to; reactivate them there.
+  Inactive** swaps to; reactivate them there. Making someone inactive also
+  unassigns their weapons on the MAL, and reactivating doesn't undo that.
 - **Armorers** - the people operating ARMS itself. Every sign-out, sign-in,
   and service record is attributed to the logged-in armorer. So that nobody
   works under someone else's name, ARMS logs out after 15 minutes without use,

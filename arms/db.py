@@ -293,9 +293,17 @@ def get_personnel(conn, personnel_id: int):
     return conn.execute("SELECT * FROM personnel WHERE id = ?", (personnel_id,)).fetchone()
 
 
-def set_personnel_active(conn, personnel_id: int, active: bool) -> None:
-    conn.execute("UPDATE personnel SET active = ? WHERE id = ?", (1 if active else 0, personnel_id))
-    conn.commit()
+def set_personnel_active(conn, personnel_id: int, active: bool) -> int:
+    """Deactivating someone also unassigns their weapons on the MAL.
+    Returns how many were unassigned."""
+    with conn:
+        conn.execute("UPDATE personnel SET active = ? WHERE id = ?", (1 if active else 0, personnel_id))
+        if active:
+            return 0
+        return conn.execute(
+            "UPDATE weapons SET assigned_personnel_id = NULL WHERE assigned_personnel_id = ?",
+            (personnel_id,),
+        ).rowcount
 
 
 def update_personnel(conn, personnel_id: int, full_name: str, rank: str, section: str) -> None:

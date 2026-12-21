@@ -238,10 +238,16 @@ class PersonnelScreen(Screen):
             if person is not None:
                 # What the button says, even if another account has just
                 # changed this person.
-                db.set_personnel_active(self.app.conn, person["id"], self._show_inactive)
+                unassigned = db.set_personnel_active(
+                    self.app.conn, person["id"], self._show_inactive
+                )
                 self._reload()
                 state = "active" if self._show_inactive else "inactive"
-                self.app.notify(f"{person['full_name']} is now {state}.", markup=False)
+                message = f"{person['full_name']} is now {state}."
+                if unassigned:
+                    weapons = "1 weapon" if unassigned == 1 else f"{unassigned} weapons"
+                    message += f" Unassigned from {weapons} on the MAL."
+                self.app.notify(message, markup=False)
         elif event.button.id == "show_inactive":
             self._show_inactive = not self._show_inactive
             self._reload()
