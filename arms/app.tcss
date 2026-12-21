@@ -99,6 +99,14 @@ Input.filter {
     margin: 1 1 0 0;
 }
 
+#first_page {
+    margin-right: 2;
+}
+
+#copies {
+    width: 9;
+}
+
 .actions {
     height: auto;
     margin-top: 1;

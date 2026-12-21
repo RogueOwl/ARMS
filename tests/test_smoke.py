@@ -3716,6 +3716,30 @@ def test_documents(monkeypatch, tmp_path):
             await press("print_document")
             assert "(3 pages)" in str(app.screen.query_one(".stats", Static).render())
             await press("cancel")
+
+            # Several copies, by Enter in the box; none isn't a number of copies.
+            args = tmp_path / "cups" / "args"
+            assert "-n " not in args.read_text()
+            for name in ("Three.pdf", "One.pdf"):
+                table.move_cursor(row=[k.value for k in table.rows].index(name))
+                await press("print_document")
+                _buttons_on_screen(app)
+                box = app.screen.query_one("#copies", Input)
+                assert box.value == "1"
+                assert box.region.right < app.screen.query_one(".form-box").region.right
+                args.unlink()
+                for bad in ("", "0"):
+                    box.value = bad
+                    await press("print")
+                    assert "from 1 to 99" in error("print_error") and not args.exists()
+                box.value = "12"
+                box.focus()
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                assert app.screen is screen
+                assert "-n 12 -o collate=true" in args.read_text()
+
             for name in ("Three.pdf", "One.pdf"):
                 (folder / name).unlink()
             screen._reload()

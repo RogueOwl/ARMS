@@ -62,11 +62,26 @@ class PrintDocumentModal(PrintModal):
         return self.drawing.data or self.data
 
     def compose_options(self) -> ComposeResult:
-        if self.can_print and self.pages != 1:
-            with Horizontal(classes="field-row"):
+        if not self.can_print:
+            return
+        # One row for both, or the buttons don't fit on an 80x24 terminal.
+        with Horizontal(classes="field-row"):
+            if self.pages != 1:
                 # CUPS leaves the others out, so a saved PDF still has them all.
-                yield Label("First page only (Save PDF keeps all):")
+                yield Label("Print first page only:")
                 yield TextSwitch(False, id="first_page")
+            yield Label("Copies:")
+            yield Input("1", id="copies", restrict="[0-9]*", max_length=2)
+
+    def copies(self) -> int:
+        copies = int(self.query_one("#copies", Input).value or 0)
+        if copies < 1:
+            raise ValueError("Enter how many copies to print, from 1 to 99.")
+        return copies
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "copies":
+            self.query_one("#print", Button).press()
 
     def page_ranges(self) -> str:
         if self.can_print and self.pages != 1 and self.query_one("#first_page", Switch).value:

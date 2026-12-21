@@ -359,8 +359,8 @@ all see the same records, once they're in the `arms` group (see "Data").
   you like. **Rename...** and **Delete** work on the highlighted document.
   Documents are kept in `/opt/arms/documents` for every account to print, with
   the same print dialog as the MAL (remembering **Double-sided**). For a
-  PDF with several pages, **First page only** prints just the first one; a
-  saved PDF still has them all. Many official Army forms (DA 2062, 2404, 3161
+  PDF with several pages, **Print first page only** leaves out the rest; a
+  saved PDF still has them all. **Copies** prints up to 99 at once. Many official Army forms (DA 2062, 2404, 3161
   and others) only open in Adobe Reader, and anything else prints just a page
   saying so. ARMS prints a blank copy of those that it draws itself, with as
   many rows as fit on the page where the form has buttons to add them (and

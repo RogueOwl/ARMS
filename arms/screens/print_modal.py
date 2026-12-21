@@ -54,6 +54,11 @@ class PrintModal(ModalScreen[bool]):
         """Which pages to print, such as 1; blank for all of them."""
         return ""
 
+    def copies(self) -> int:
+        """How many to print. Raises ValueError, with a message to show, if
+        what's typed won't do."""
+        return 1
+
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="form-box tight"):
             yield Static(self.heading, classes="stats")
@@ -106,9 +111,14 @@ class PrintModal(ModalScreen[bool]):
             if select.is_blank():
                 self.query_one("#print_error", Label).update("Select a printer.")
                 return
+            try:
+                copies = self.copies()
+            except ValueError as exc:
+                self.query_one("#print_error", Label).update(str(exc))
+                return
             # Until lp answers, a second press would queue a second copy.
             self._set_busy(True)
-            self.run_worker(self._print(select.value))
+            self.run_worker(self._print(select.value, copies))
 
     def on_switch_changed(self, event: Switch.Changed) -> None:
         if event.switch.id == "double_sided":
@@ -121,23 +131,26 @@ class PrintModal(ModalScreen[bool]):
         return "two-sided-long-edge" if self.query_one("#double_sided", Switch).value else "one-sided"
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
-        if not self.query_one("#save_pdf", Button).disabled:
+        if event.input.id == "pdf_path" and not self.query_one("#save_pdf", Button).disabled:
             self._save_pdf()
 
     def _set_busy(self, busy: bool) -> None:
         for button in self.query(Button):
             button.disabled = busy
 
-    async def _print(self, printer: str) -> None:
+    async def _print(self, printer: str, copies: int) -> None:
         data = self.print_pdf()
         sides = self._sides()
         try:
-            await asyncio.to_thread(printing.print_pdf, data, printer, self.job_title, sides, self.page_ranges())
+            await asyncio.to_thread(
+                printing.print_pdf, data, printer, self.job_title, sides, self.page_ranges(), copies
+            )
         except printing.PrintError as exc:
             self.query_one("#print_error", Label).update(str(exc))
             self._set_busy(False)
             return
-        self.app.notify(f"{self.short_name} sent to {printer}.", markup=False)
+        what = f"{copies} copies of {self.short_name}" if copies > 1 else self.short_name
+        self.app.notify(f"{what} sent to {printer}.", markup=False)
         self.dismiss(True)
 
     def _save_to_usb(self) -> None:

@@ -97,7 +97,9 @@ def list_printers() -> tuple[list[str], str | None]:
     return printers, name if name in printers else None
 
 
-def print_pdf(data: bytes, printer: str, title: str, sides: str = "", page_ranges: str = "") -> None:
+def print_pdf(
+    data: bytes, printer: str, title: str, sides: str = "", page_ranges: str = "", copies: int = 1
+) -> None:
     """Queue a PDF on a printer. Raises PrintError if CUPS won't take it.
     sides is a CUPS sides= value, such as one-sided; blank is the printer's
     default. page_ranges, such as 1 or 2-4, prints only those pages; blank
@@ -105,6 +107,9 @@ def print_pdf(data: bytes, printer: str, title: str, sides: str = "", page_range
     options = ["-o", f"sides={sides}"] if sides else []
     if page_ranges:
         options += ["-o", f"page-ranges={page_ranges}"]
+    if copies > 1:
+        # Collated: each copy complete before the next one starts.
+        options += ["-n", str(copies), "-o", "collate=true"]
     _run_checked(["lp", "-d", printer, "-t", title, *options], stdin=data)
 
 
