@@ -65,21 +65,21 @@ def text_width(
     return total * size / 1000
 
 
-def wrap(text: str, size: float, max_width: float) -> list[str]:
+def wrap(text: str, size: float, max_width: float, family: str = "sans") -> list[str]:
     """Split text into lines that fit, at spaces where possible and mid-word
     where not. Nothing is ever cut off. Always returns at least one line."""
     lines = []
     line = ""
     for word in text.split():
         candidate = f"{line} {word}" if line else word
-        if text_width(candidate, size) <= max_width:
+        if text_width(candidate, size, family=family) <= max_width:
             line = candidate
             continue
         if line:
             lines.append(line)
-        while text_width(word, size) > max_width and len(word) > 1:
+        while text_width(word, size, family=family) > max_width and len(word) > 1:
             end = len(word) - 1
-            while end > 1 and text_width(word[:end], size) > max_width:
+            while end > 1 and text_width(word[:end], size, family=family) > max_width:
                 end -= 1
             lines.append(word[:end])
             word = word[end:]

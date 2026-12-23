@@ -778,9 +778,10 @@ def set_included_receipt_items(conn, item_ids: set[int]) -> None:
     conn.commit()
 
 
-def get_setting(conn, name: str) -> str:
+def get_setting(conn, name: str, default: str = "") -> str:
+    """default is for a setting never saved, not one saved blank."""
     row = conn.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
-    return row["value"] if row else ""
+    return row["value"] if row else default
 
 
 IDLE_MINUTES = 15

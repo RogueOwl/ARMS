@@ -1427,7 +1427,8 @@ async def _run_filter_boxes_filter_tables_as_you_type():
             assert _db.get_weapon_by_serial(app.conn, "XK-100")["status"] == "in_arms_room"
 
 
-def test_dashboard_arrow_key_navigation():
+def test_dashboard_arrow_key_navigation(monkeypatch):
+    monkeypatch.setenv("ARMS_DEDICATED", "1")  # 17 buttons, so the last row is short
     with _redirected_banner_path():
         asyncio.run(_run_dashboard_arrow_key_navigation())
 
@@ -1448,16 +1449,17 @@ async def _run_dashboard_arrow_key_navigation():
             expected = [
                 ("right", "signout"),
                 ("down", "mal"),
-                ("down", "documents"),
+                ("down", "security_checks"),
+                ("right", "documents"),
                 ("right", "armorers"),
-                ("right", "branding"),
+                ("right", "branding"),  # wraps onto the next row
+                ("right", "printers"),
+                ("right", "backups"),
                 ("down", "logout"),     # short last row: lands on its last button
                 ("down", "logout"),     # already on last row: no-op
-                ("left", "backups"),
-                ("up", "documents"),
-                ("right", "armorers"),
-                ("up", "personnel"),
-                ("right", "hand_receipts"),
+                ("left", "system"),
+                ("up", "armorers"),
+                ("up", "hand_receipts"),
                 ("up", "maintenance"),
                 ("up", "maintenance"),  # top row: no-op
                 ("left", "signin"),
@@ -2456,6 +2458,133 @@ async def _run_weapon_cards(cups: Path):
     assert len(fronts) == len(backs) == 1
     front_left, reverse_left = float(fronts[0]) - 178.795, float(backs[0]) - 92.25
     assert abs((612 - reverse_left) - (front_left + da3749._FRAME_WIDTH)) < 0.01
+
+
+def test_security_checks_default_month():
+    """This month, or the next one in a month's last seven days."""
+    from datetime import date
+
+    from arms.screens.security_checks import default_month
+
+    assert default_month(date(2026, 12, 1)) == (2026, 12)
+    assert default_month(date(2026, 12, 24)) == (2026, 12)
+    assert default_month(date(2026, 12, 25)) == (2027, 1)
+    assert default_month(date(2026, 12, 31)) == (2027, 1)
+    assert default_month(date(2027, 2, 21)) == (2027, 2)
+    assert default_month(date(2027, 2, 22)) == (2027, 3)
+    assert default_month(date(2028, 2, 22)) == (2028, 2), "leap year"
+
+
+def test_security_checks(monkeypatch):
+    monkeypatch.setenv("ARMS_DEDICATED", "1")  # the Dashboard at its fullest
+    with _redirected_banner_path(), tempfile.TemporaryDirectory() as cups:
+        with _fake_cups(Path(cups)):
+            asyncio.run(_run_security_checks(Path(cups)))
+
+
+async def _run_security_checks(cups: Path):
+    """SF 701 and SF 702s for a month, on an 80x24 terminal."""
+    from datetime import date
+
+    from textual.widgets import Select
+
+    from arms import sf701
+    from arms.screens.security_checks import default_month
+
+    with tempfile.TemporaryDirectory() as tmp:
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
+
+        async def save(button, name):
+            await _press(app, pilot, button)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            _buttons_on_screen(app)
+            app.screen.query_one("#pdf_path", Input).value = str(Path(tmp) / name)
+            await _press(app, pilot, "save_pdf")
+            assert app.screen is screen
+            return (Path(tmp) / f"{name}.pdf").read_bytes()
+
+        def value(field):
+            return screen.query_one(f"#{field}", Input).value
+
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            _buttons_on_screen(app)
+            await _press(app, pilot, "security_checks")
+            screen = app.screen
+            year, month = default_month(date.today())
+            assert screen.query_one("#month", Select).value == month
+            assert value("year") == str(year)
+            assert value("room") == "Arms Room"
+            assert value("division") == value("building") == value("containers") == ""
+
+            screen.query_one("#month", Select).value = 1
+            screen.query_one("#year", Input).value = "2027"
+            screen.query_one("#division", Input).value = "HHC 1-22 IN"
+            screen.query_one("#building", Input).value = "1234"
+            screen.query_one("#containers", Input).value = "A-1, A-2,, A-1"
+            screen.query_one("#item_1", Input).value = "Doors locked"
+            screen.query_one("#item_3", Input).value = "Alarm activated"
+            await pilot.pause()
+
+            data = await save("print_701", "sf701")
+            assert data.count(b"/Type /Page ") == 1 and b"/MediaBox [0 0 792.00 612.00]" in data
+            for text in (b"(HHC 1-22 IN)", b"(Arms Room)", b"(January 2027)", b"(Doors locked)",
+                         b"(Alarm activated)"):  # fmt: skip
+                assert text in data, text
+
+            data = await save("print_702", "sf702")
+            assert data.count(b"/Type /Page ") == 2, "one per container, repeats left out"
+            assert data.count(b"(January 2027)") == 4, "in both columns"
+            for text in (b"(A-1)", b"(A-2)", b"(1234)", b"(Arms Room)"):
+                assert data.count(text) == 2 if text in (b"(1234)", b"(Arms Room)") else 1, text
+            assert b"(HHC 1-22 IN)" not in data
+
+            # Printed one-sided, so no container is on the back of another.
+            await _press(app, pilot, "print_702")
+            await app.workers.wait_for_complete()
+            await _press(app, pilot, "print")
+            for _ in range(100):
+                if app.screen is screen:
+                    break
+                await asyncio.sleep(0.05)
+            assert (cups / "args").read_text() == "-d Arms_Room -t SF 702 -o sides=one-sided\n"
+
+            # Without containers, one sheet with the box left to write in.
+            screen.query_one("#containers", Input).value = ""
+            screen.query_one("#room", Input).value = ""
+            await pilot.pause()
+            data = await save("print_702", "blank")
+            assert data.count(b"/Type /Page ") == 1 and b"(Arms Room)" not in data
+
+            screen.query_one("#item_8", Input).value = "word " * 200
+            await _press(app, pilot, "print_701")
+            assert "Item 8 is too long" in str(screen.query_one("#error", Label).render())
+            assert app.screen is screen
+            screen.query_one("#year", Input).value = "27"
+            await _press(app, pilot, "print_702")
+            assert "Enter a year" in str(screen.query_one("#error", Label).render())
+            screen.query_one("#item_8", Input).value = "Windows closed"
+            await pilot.pause()
+
+            # Remembered, except the month; a room cleared stays cleared.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "security_checks")
+            screen = app.screen
+            assert screen.query_one("#month", Select).value == month
+            assert value("year") == str(year)
+            assert value("room") == ""
+            assert (value("division"), value("building")) == ("HHC 1-22 IN", "1234")
+            assert [value(f"item_{n}") for n in range(1, sf701.ITEM_COUNT + 1)] == [
+                "Doors locked", "", "Alarm activated", "", "", "", "", "Windows closed",
+            ]  # fmt: skip
+
+    # A long item gets smaller type and more lines, all of it printed.
+    item = "Security alarm(s) and related equipment have been activated (where appropriate)."
+    data = sf701.build_pdf(sf701.Checklist(items=[item]))
+    assert b"(Security alarm\\(s\\) and related)" in data
+    assert b"(\\(where appropriate\\).)" in data
 
 
 def test_signouts_record_optics():
@@ -4131,7 +4260,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
 
             app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
             await pilot.pause()
-            assert len(app.screen.query(".menu-grid Button")) == 16, "the most that fit"
+            assert len(app.screen.query(".menu-grid Button")) == 17
             _buttons_on_screen(app)
             await press("documents")
             screen = app.screen

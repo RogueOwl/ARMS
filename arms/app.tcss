@@ -51,8 +51,9 @@ Screen {
     margin-bottom: 1;
 }
 
-/* With .menu-grid's lack of row gaps, fits four rows of buttons in 80x24. */
+/* Full height, and .menu-grid without row gaps: five rows of buttons fit in 80x24. */
 #dashboard {
+    height: 100%;
     padding: 0 2;
 }
 
@@ -105,6 +106,31 @@ Input.filter {
 
 #copies {
     width: 9;
+}
+
+#month {
+    width: 18;
+    margin-right: 2;
+}
+
+#year {
+    width: 10;
+}
+
+.labeled {
+    margin-bottom: 0;
+}
+
+.labeled Label {
+    width: 24;
+}
+
+.item-row {
+    height: auto;
+}
+
+.item-row Input {
+    width: 1fr;
 }
 
 .actions {

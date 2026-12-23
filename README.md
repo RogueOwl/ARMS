@@ -101,7 +101,7 @@ address, clock, disk space and versions, and has:
   computer normally corrects its clock by itself.
 - **Back Up to USB**: copies the database to a FAT32 or exFAT drive, and says
   when it's safe to unplug. It's on the Backups screen too.
-  **To USB...** in the print dialogs (MAL, DA 2062s and DA 3749s) saves the PDF to a drive
+  **To USB...** in the print dialogs (MAL, DA 2062s, DA 3749s and SF 701/702) saves the PDF to a drive
   the same way.
   Both can also save to an **Android phone** or tablet connected by USB: unlock
   it, tap its USB notification, choose *File transfer*, then choose **Look
@@ -352,6 +352,13 @@ all see the same records, once they're in the `arms` group (see "Data").
   form. With **Double-sided** on, a sheet holds eight: the fronts on one side and
   the reverses behind them on the other. It needs a printer that prints on both
   sides; a saved PDF must be printed double-sided, flipping on the long edge.
+- **SF 701/702** - prints a month's SF 701 (Activity Security Checklist) and
+  SF 702s (Security Container Check Sheet). The month is this one, or the next
+  one during a month's last week, and can be changed. Room number starts as
+  "Arms Room". Division/Branch/Office (SF 701), building and container numbers
+  (SF 702), and the SF 701's eight items are set once and remembered. One SF
+  702 is printed for each container number, separated by commas; its DATE
+  column is always left blank to write in. ARMS draws both forms itself.
 - **Documents** - other PDFs to print, such as SOPs and blank forms.
   **Import...** copies a PDF from a file on this computer: type its name, or
   use **Browse...** to look through folders, such as a USB drive you've
@@ -401,6 +408,7 @@ The codebase is organized as:
 - `arms/backup.py` - automatic and manual database backups
 - `arms/da2062.py` - the DA Form 2062 hand receipt
 - `arms/da3749.py` - the DA Form 3749 weapons card
+- `arms/sf701.py`, `arms/sf702.py` - the SF 701 and SF 702 security checklists
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
 - `arms/printing.py` - printing and printer setup through CUPS
