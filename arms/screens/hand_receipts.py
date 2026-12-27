@@ -28,6 +28,15 @@ _FROM_SETTING = "hand_receipt_from"
 _FILL_TO_SETTING = "hand_receipt_fill_to"  # "off", or anything else (so also unset) for on
 
 
+def parse_quantity(text: str) -> int | None:
+    """A typed QTY AUTH, 1 if blank, or None if it isn't a valid one."""
+    try:
+        quantity = int(text or "1")
+    except ValueError:
+        return None
+    return quantity if 1 <= quantity <= 9999 else None
+
+
 class PrintHandReceiptsModal(PrintModal):
     job_title = da2062.TITLE
     short_name = "DA2062"
@@ -91,11 +100,8 @@ class ReceiptItemModal(ModalScreen[bool]):
         if not values["description"]:
             error.update("Enter the item.")
             return
-        try:
-            quantity = int(values["quantity"] or "1")
-        except ValueError:
-            quantity = 0
-        if not 1 <= quantity <= 9999:
+        quantity = parse_quantity(values["quantity"])
+        if quantity is None:
             error.update("The quantity must be a whole number, 1 or more.")
             return
         unit = values["unit"].upper() or "EA"

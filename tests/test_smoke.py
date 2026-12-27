@@ -1459,19 +1459,22 @@ async def _run_dashboard_arrow_key_navigation():
                 ("right", "signout"),
                 ("down", "mal"),
                 ("down", "security_checks"),
+                ("right", "inventories"),
                 ("right", "documents"),
-                ("right", "armorers"),
-                ("right", "branding"),  # wraps onto the next row
+                ("right", "armorers"),  # wraps onto the next row
+                ("right", "branding"),
                 ("right", "printers"),
                 ("right", "backups"),
                 ("down", "logout"),     # short last row: lands on its last button
                 ("down", "logout"),     # already on last row: no-op
                 ("left", "system"),
                 ("up", "armorers"),
-                ("up", "hand_receipts"),
-                ("up", "maintenance"),
-                ("up", "maintenance"),  # top row: no-op
-                ("left", "signin"),
+                ("up", "weapon_cards"),
+                ("up", "optics"),
+                ("up", "weapons"),
+                ("up", "weapons"),      # top row: no-op
+                ("right", "signout"),
+                ("right", "signin"),
                 ("left", "signout"),
                 ("left", "weapons"),
                 ("left", "weapons"),    # first button: no-op
@@ -2366,6 +2369,137 @@ def test_hand_receipt_fits_everything():
     assert all(word.encode() in data for word in words)
     assert data.count(b"(EA)") == 21, "a continued item should still count once"
     assert b"(Page 2 of 2)" in data
+
+
+def test_inventories(tmp_path):
+    cups = tmp_path / "cups"
+    cups.mkdir()
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        conn = app.conn
+
+        async def fill(**values):
+            for field, value in values.items():
+                app.screen.query_one(f"#{field}", Input).value = value
+            await _press(app, pilot, "save")
+
+        async def print_them():
+            """The lp arguments and the pages of the printed job."""
+            screen = app.screen
+            await _press(app, pilot, "print_inventories")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            _buttons_on_screen(app)
+            await _press(app, pilot, "print")
+            for _ in range(100):
+                if app.screen is screen:
+                    break
+                await asyncio.sleep(0.05)
+            assert app.screen is screen
+            return (cups / "args").read_text(), _pdf_pages((cups / "job.pdf").read_bytes())
+
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(conn, _add_user(conn)))
+            _db.create_weapon(conn, "R1", "SN-1", "M249 SAW")
+            await pilot.pause()
+            _buttons_on_screen(app)
+            await _press(app, pilot, "inventories")
+            _buttons_on_screen(app)
+            table = app.screen.query_one("#inventory_items", DataTable)
+            assert table.row_count == 0, "weapons aren't listed"
+            for button in ("print_inventories", "edit_item", "remove_item", "move_up", "move_down"):
+                await _press(app, pilot, button)
+                assert str(app.screen.query_one("#error", Label).render()), button
+
+            await _press(app, pilot, "add_item")
+            _buttons_on_screen(app)
+            await fill(stock_number="1005-01-231-0973")
+            assert "description" in str(app.screen.query_one("#error", Label).render())
+            await fill(description="M4 Carbine", quantity="0")
+            assert "whole number" in str(app.screen.query_one("#error", Label).render())
+            await fill(quantity="45")
+            await _press(app, pilot, "add_item")
+            await fill(description="Rack [steel]")
+            await _press(app, pilot, "add_item")
+            await fill(description="Mistake")
+            table.move_cursor(row=2)
+            await _press(app, pilot, "remove_item")
+            table.move_cursor(row=1)
+            await _press(app, pilot, "edit_item")
+            await fill(quantity="6")
+            rows = [tuple(row)[1:4] for row in _db.list_inventory_items(conn)]
+            assert rows == [("1005-01-231-0973", "M4 Carbine", 45), ("", "Rack [steel]", 6)]
+            assert table.row_count == 2
+
+            # Moving: the cursor follows the item, and the ends stay put.
+            def order():
+                shown = [table.get_row_at(i)[2] for i in range(table.row_count)]
+                assert shown == [row["quantity"] for row in _db.list_inventory_items(conn)]
+                return shown
+
+            _db.save_inventory_item(conn, None, "", "Third", 3)
+            await _press(app, pilot, "move_down")  # the rack, in row 1
+            assert order() == [45, 3, 6] and table.cursor_row == 2
+            await _press(app, pilot, "move_down")
+            assert order() == [45, 3, 6] and table.cursor_row == 2
+            for _ in range(3):
+                await pilot.press("alt+u")
+                await pilot.pause()
+            assert order() == [6, 45, 3] and table.cursor_row == 0
+            # In a sorted table, it moves in the order they print.
+            table.focus()
+            await pilot.press("]", "]")
+            await pilot.pause()
+            assert [table.get_row_at(i)[2] for i in range(3)] == [3, 6, 45]
+            table.move_cursor(row=0)
+            await _press(app, pilot, "move_up")
+            assert order() == [6, 3, 45] and table.cursor_row == 1
+            await _press(app, pilot, "remove_item")
+            _db.save_inventory_item(conn, None, "", "Added last", 1)
+            assert [row["quantity"] for row in _db.list_inventory_items(conn)] == [6, 45, 1]
+            _db.delete_inventory_item(conn, _db.list_inventory_items(conn)[2]["id"])
+
+            # One page each: two sheets, printed on one side.
+            args, pages = await print_them()
+            assert args.endswith("-o sides=one-sided\n")
+            assert len(pages) == 2
+            for page, name in zip(pages, (b"(Opening)", b"(Closing)")):
+                for text in (
+                    name, b"(Arms Room)", b"(1005-01-231-0973)", b"(M4 Carbine)", b"(45)",
+                    b"(Rack [steel])", b"(6)", b"(Page 1 of 1)",
+                ):  # fmt: skip
+                    assert text in page, (name, text)
+                assert b"(EA)" not in page and b"M249" not in page
+            assert b"(Closing)" not in pages[0] and b"(Opening)" not in pages[1]
+
+            # Exactly full, then one more: it goes on the back.
+            for n in range(17):
+                _db.save_inventory_item(conn, None, "", f"Item {n}", 1)
+            args, pages = await print_them()
+            assert len(pages) == 2 and "one-sided" in args
+            _db.save_inventory_item(conn, None, "", "On the back", 1)
+            args, pages = await print_them()
+            assert args.endswith("-o sides=two-sided-short-edge\n")
+            assert [b"(On the back)" in page for page in pages] == [False, True] * 2
+            assert b"(Closing)" in pages[2]
+
+            # Three pages: Closing still starts on a sheet of its own.
+            for n in range(22):
+                _db.save_inventory_item(conn, None, "", f"More {n}", 1)
+            args, pages = await print_them()
+            assert len(pages) == 7 and pages[3] == b"" and b"(Closing)" in pages[4]
+            assert b"(Page 3 of 3)" in pages[6]
+
+            # The buttons stay in reach with a long list.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "inventories")
+            assert app.screen.query_one("#inventory_items", DataTable).row_count == 42
+            for button in app.screen.query(Button):
+                assert app.screen.query_one(".panel").content_region.contains_region(button.region)
+
+    with _redirected_banner_path(), _fake_cups(cups):
+        asyncio.run(run())
 
 
 def test_weapon_cards():
@@ -4271,7 +4405,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
 
             app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
             await pilot.pause()
-            assert len(app.screen.query(".menu-grid Button")) == 17
+            assert len(app.screen.query(".menu-grid Button")) == 18
             _buttons_on_screen(app)
             await press("documents")
             screen = app.screen

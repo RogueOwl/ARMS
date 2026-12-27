@@ -101,7 +101,7 @@ address, clock, disk space and versions, and has:
   computer normally corrects its clock by itself.
 - **Back Up to USB**: copies the database to a FAT32 or exFAT drive, and says
   when it's safe to unplug. It's on the Backups screen too.
-  **To USB...** in the print dialogs (MAL, DA 2062s, DA 3749s and SF 701/702) saves the PDF to a drive
+  **To USB...** in the print dialogs (MAL, DA 2062s, DA 3749s, SF 701/702 and Inventories) saves the PDF to a drive
   the same way.
   Both can also save to an **Android phone** or tablet connected by USB: unlock
   it, tap its USB notification, choose *File transfer*, then choose **Look
@@ -363,6 +363,16 @@ all see the same records, once they're in the `arms` group (see "Data").
   (SF 702), and the SF 701's eight items are set once and remembered. One SF
   702 is printed for each container number, separated by commas; its DATE
   column is always left blank to write in. ARMS draws both forms itself.
+- **Inventories** - prints the opening and closing inventory as a pair of DA
+  2062s listing the same items, with "Opening" or "Closing" in the TO box and
+  "Arms Room" in the FROM box. The items are entered on this screen (stock
+  number, item description and QTY AUTH) and remembered. They print in the order shown, which
+  **Move Up** and **Move Down** change. They're separate from the
+  weapons and optics in ARMS, which don't have to match. UI and columns A-F
+  are left blank to write in. The two forms are always on separate sheets. With more than
+  19 rows, a form continues on the back of its sheet, on a printer that prints on
+  both sides. If you print a saved PDF of such a long list yourself, print it
+  double-sided, flipping on the short edge.
 - **Documents** - other PDFs to print, such as SOPs and blank forms.
   **Import...** copies a PDF from a file on this computer: type its name, or
   use **Browse...** to look through folders, such as a USB drive you've
@@ -410,7 +420,7 @@ The codebase is organized as:
 - `arms/auth.py` - password hashing for armorer accounts
 - `arms/branding.py` - the login/bootstrap ASCII art banner
 - `arms/backup.py` - automatic and manual database backups
-- `arms/da2062.py` - the DA Form 2062 hand receipt
+- `arms/da2062.py` - the DA Form 2062 hand receipt, also used for inventories
 - `arms/da3749.py` - the DA Form 3749 weapons card
 - `arms/sf701.py`, `arms/sf702.py` - the SF 701 and SF 702 security checklists
 - `arms/mal_report.py` - the printed MAL's contents and page layout
@@ -421,4 +431,4 @@ The codebase is organized as:
 - `arms/app.py` - the Textual `App` and screen navigation
 - `arms/screens/` - one module per screen (login, dashboard, weapons,
   signout, signin, maintenance, optics, personnel, armorers, branding,
-  printers, backups, hand receipts, history)
+  printers, backups, hand receipts, inventories, history)

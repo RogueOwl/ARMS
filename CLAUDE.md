@@ -130,6 +130,12 @@ The official PDF is XFA-only and encrypted: its one real page just says to insta
 - Jobs are sent with `sides=one-sided`, so a duplex printer can't put one weapon's form on the back of another's. Each form is numbered "Page 1 of N" on its own.
 - An item too long for its row continues in the next. Nothing is cut off, as with the printed MAL.
 
+## Opening and closing inventories
+
+`InventoriesScreen` (`arms/screens/inventories.py`, "Inventories" on the Dashboard) prints a pair of DA 2062s with `da2062.inventories()`: the same items twice, with TO "Opening" and "Closing" and FROM always "Arms Room" (not the hand receipts' FROM setting). By request, the items are a list of their own (`inventory_items`), since what's inventoried may not match `weapons` and `optics`; don't fill it from those. Its `stock_number` is the NSN and goes in the form's Material Number column, unlike `weapons.stock_number`. UI is left blank. Items print in `position` order, changed by Move Up/Move Down (`db.move_inventory_item()`), whatever the table's sort; moving one reloads the table, so it shows that order again. `#inventories` is full width so that its seven buttons fit in one row at 80 columns.
+
+The two forms must never share a sheet, but a form's continuation page goes on its back. So with one page each they're sent `one-sided`, and otherwise `two-sided-short-edge` (the pages are landscape, so that turns like a book), with `build_pdf(separate_sheets=True)` adding a blank page after an Opening with an odd number of pages. Not yet tried on a real duplex printer.
+
 ## Weapons cards (DA Form 3749)
 
 `WeaponCardsScreen` (`arms/screens/weapon_cards.py`, "DA 3749s" on the Dashboard) prints one card per ticked weapon. `arms/da3749.py` gathers them (`weapon_cards()`) and draws them (`build_pdf()`). By request: box 1 is one value for the whole arms room (`weapon_card_unit` in `settings`), box 2 (receipt no.) is the `stock_number`, box 3 is the NSN from `material_numbers` (the same `MaterialNumbersModal` as the DA 2062), box 6 is always "Arms Room", box 7 is the MAL assignee's `full_name` without rank or section (grade has its own box, which is written in), or blank if there is none. Boxes 8 and 9 and the issuing official's signature are always left blank.
@@ -184,7 +190,7 @@ Both are drawn from scratch like the DA 3749, from the official PDFs' content st
 
 ## Overdue sign-outs
 
-`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu barely fits an 80x24 terminal. The menu has no gaps between its rows and `#dashboard` takes the full height, so that five rows (up to 20 buttons) fit; it's at 17 on dedicated systems.
+`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu barely fits an 80x24 terminal. The menu has no gaps between its rows and `#dashboard` takes the full height, so that five rows (up to 20 buttons) fit; it's at 18 on dedicated systems.
 
 ## Backups
 

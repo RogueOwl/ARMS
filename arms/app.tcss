@@ -171,6 +171,16 @@ Input.filter {
     max-height: 6;
 }
 
+/* A share of the terminal, so the buttons below stay in reach at 80x24. */
+#inventory_items {
+    max-height: 30vh;
+}
+
+/* Room for its seven buttons in one row at 80 columns. */
+#inventories {
+    width: 100%;
+}
+
 /* Wider than other dialogs: room for long file names. */
 #file_browser {
     width: 76;

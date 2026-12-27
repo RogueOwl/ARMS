@@ -95,6 +95,14 @@ CREATE TABLE IF NOT EXISTS receipt_items (
     included INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS inventory_items (
+    id INTEGER PRIMARY KEY,
+    stock_number TEXT NOT NULL,
+    description TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    position INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     name TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -775,6 +783,53 @@ def delete_receipt_item(conn, item_id: int) -> None:
 def set_included_receipt_items(conn, item_ids: set[int]) -> None:
     conn.execute("UPDATE receipt_items SET included = 0")
     conn.executemany("UPDATE receipt_items SET included = 1 WHERE id = ?", [(i,) for i in item_ids])
+    conn.commit()
+
+
+def list_inventory_items(conn):
+    """What the opening and closing inventories list, in the order they
+    print it. Separate from weapons and optics; stock_number here is an NSN."""
+    return conn.execute("SELECT * FROM inventory_items ORDER BY position, id").fetchall()
+
+
+def save_inventory_item(
+    conn, item_id: int | None, stock_number: str, description: str, quantity: int
+) -> None:
+    """Change an inventory item, or add one at the end if item_id is None."""
+    values = (stock_number, description, quantity)
+    if item_id is None:
+        conn.execute(
+            """INSERT INTO inventory_items (stock_number, description, quantity, position)
+               VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM inventory_items))""",
+            values,
+        )
+    else:
+        conn.execute(
+            "UPDATE inventory_items SET stock_number = ?, description = ?, quantity = ? WHERE id = ?",
+            (*values, item_id),
+        )
+    conn.commit()
+
+
+def move_inventory_item(conn, item_id: int, step: int) -> None:
+    """One place up (step -1) or down (1). Does nothing at either end."""
+    ids = [row["id"] for row in list_inventory_items(conn)]
+    if item_id not in ids:
+        return  # removed meanwhile
+    old = ids.index(item_id)
+    new = old + step
+    if not 0 <= new < len(ids):
+        return
+    ids[old], ids[new] = ids[new], ids[old]
+    conn.executemany(
+        "UPDATE inventory_items SET position = ? WHERE id = ?",
+        [(position, i) for position, i in enumerate(ids, start=1)],
+    )
+    conn.commit()
+
+
+def delete_inventory_item(conn, item_id: int) -> None:
+    conn.execute("DELETE FROM inventory_items WHERE id = ?", (item_id,))
     conn.commit()
 
 

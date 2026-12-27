@@ -18,6 +18,7 @@ from arms.pdf import PAGE_HEIGHT, PAGE_WIDTH, PDF, text_width, wrap
 from arms.screens.personnel import format_personnel_display
 
 TITLE = "DA Form 2062"
+INVENTORY_FROM = "Arms Room"
 
 _MM = 72 / 25.4
 _THIN, _MEDIUM, _FRAME = 0.1764 * _MM, 0.3528 * _MM, 0.441 * _MM
@@ -104,6 +105,15 @@ def hand_receipts(conn, weapon_ids: set[int], fill_to: bool = True) -> list[Rece
         )
         for weapon in weapons
     ]
+
+
+def inventories(conn) -> list[Receipt]:
+    """The opening and closing inventory. UI is left blank, to write in."""
+    items = [
+        Item(row["description"], row["stock_number"], row["quantity"], unit="")
+        for row in db.list_inventory_items(conn)
+    ]
+    return [Receipt(items, "Opening"), Receipt(items, "Closing")]
 
 
 class _Page:
@@ -235,15 +245,25 @@ def _rows(items: list[Item]) -> list[tuple[dict[int, str], list[str], list[str]]
     return rows
 
 
-def build_pdf(receipts: list[Receipt], issued_from: str) -> bytes:
-    """All the receipts in one PDF, each starting on a page of its own and
-    numbered by itself. ARC, CIIC and columns A-F are left to write in."""
-    pdf = PDF(TITLE, PAGE_HEIGHT, PAGE_WIDTH)  # landscape
+def _chunks(receipt: Receipt) -> list[list]:
+    """The table rows on each of its pages."""
+    rows = _rows(receipt.items)
     first, following = len(_FIRST_ROWS) - 1, len(_NEXT_ROWS) - 1
-    for receipt in receipts:
-        rows = _rows(receipt.items)
-        chunks = [rows[:first]]
-        chunks += [rows[i : i + following] for i in range(first, len(rows), following)]
+    return [rows[:first]] + [rows[i : i + following] for i in range(first, len(rows), following)]
+
+
+def page_count(receipt: Receipt) -> int:
+    return len(_chunks(receipt))
+
+
+def build_pdf(receipts: list[Receipt], issued_from: str, separate_sheets: bool = False) -> bytes:
+    """All the receipts in one PDF, each starting on a page of its own and
+    numbered by itself. ARC, CIIC and columns A-F are left to write in.
+    separate_sheets is for printing on both sides: a blank page follows a
+    receipt with an odd number of pages, so the next one starts a new sheet."""
+    pdf = PDF(TITLE, PAGE_HEIGHT, PAGE_WIDTH)  # landscape
+    for position, receipt in enumerate(receipts, start=1):
+        chunks = _chunks(receipt)
         for index, chunk in enumerate(chunks):
             number = f"Page {index + 1} of {len(chunks)}"
             if index == 0:
@@ -261,4 +281,6 @@ def build_pdf(receipts: list[Receipt], issued_from: str) -> bytes:
                 for column, value in cells.items():
                     center = (_COLUMNS[column] + _COLUMNS[column + 1]) / 2
                     page.centered(center, middle, value, _SIZE)
+        if separate_sheets and len(chunks) % 2 and position < len(receipts):
+            pdf.add_page()
     return pdf.to_bytes()
