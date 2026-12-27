@@ -204,6 +204,10 @@ Password hashing (`arms/auth.py`) is PBKDF2-HMAC-SHA256 via stdlib `hashlib`/`se
 - `logout()` pops every screen above the Dashboard first, without their result callbacks.
 - Tests control the time by replacing `arms.app._now`. `run_test()` hides toasts unless given `notifications=True`.
 
+## Monthly IDS test reminder
+
+`ArmsApp.login()` pushes `IDSReminderModal` (`arms/screens/ids_reminder.py`) over the Dashboard if `db.ids_test_due()`. It shows from the first login of a month until dismissed, however late that is. Both answers are in `settings`: `ids_test_dismissed` (a month, `YYYY-MM`) applies to everyone, since the test is done once per arms room, and `ids_test_snoozed_<user id>` (a date) only to that armorer, until the next day. Being logged out with it open counts as no answer. It isn't a record that the test was done. In the tests, the autouse fixture `_no_ids_reminder` turns it off, as it would cover the Dashboard after every login; only `test_ids_reminder` and the subprocess in `test_console_characters` see it.
+
 ## Branding
 
 `arms/branding.py` centers on `get_banner()`, used by both `LoginScreen` and `BootstrapScreen`. It returns the contents of `/opt/arms/banner.txt` (path from `get_banner_path()`, overridable via `ARMS_BANNER_PATH`) verbatim if that file exists and is non-empty, else falls back to `DEFAULT_BANNER` (hand-built ASCII art reading "ARMS" + a subtitle line). This is the "optional unit-specific branding" mechanism. There are two ways to set it: drop a text file at that path directly (no code change or recompile needed), or use the in-app **Branding** screen (`arms/screens/branding.py`, reachable from the Dashboard) — a `TextArea` pre-filled via `branding.get_custom_banner_text()` (the *raw* file contents, no default-fallback — distinct from `get_banner()`, which is for display, not editing), with Save (`branding.set_custom_banner()`, or clears the file if the box is left blank) and Reset (`branding.clear_custom_banner()`) buttons. Both paths write/read the exact same file, so they're fully interchangeable — the UI is just a convenience over hand-editing the file.

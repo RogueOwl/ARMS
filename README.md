@@ -301,6 +301,10 @@ all see the same records, once they're in the `arms` group (see "Data").
   works under someone else's name, ARMS logs out after 15 minutes without use,
   with a warning 30 seconds before. Anything typed but not saved is lost then.
   Administrators can change the time, or turn this off, on the Armorers screen.
+- **Monthly IDS test** - from the start of each month, a reminder to test the
+  IDS (alarm system) pops up after logging in. **Snooze** (or Escape) hides it
+  from you until the next day, and **Dismiss** ends it for all armorers until
+  the next month.
 - **Sign Out / Sign In** - signing a weapon out to a person and back in,
   with the condition and notes kept separately for each end. Signing in can optionally route the
   weapon straight into maintenance - check the box and describe the

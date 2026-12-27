@@ -797,6 +797,25 @@ def set_idle_minutes(conn, minutes: int) -> None:
     set_setting(conn, "idle_logout_minutes", str(minutes))
 
 
+def ids_test_due(conn, user_id: int) -> bool:
+    """Whether to remind this armorer of this month's IDS (alarm system) test."""
+    today = now_str()
+    return (
+        get_setting(conn, "ids_test_dismissed") != today[:7]
+        and get_setting(conn, f"ids_test_snoozed_{user_id}") != today
+    )
+
+
+def snooze_ids_test(conn, user_id: int, date: str) -> None:
+    """No more reminders on that date, for this armorer only."""
+    set_setting(conn, f"ids_test_snoozed_{user_id}", date)
+
+
+def dismiss_ids_test(conn, date: str) -> None:
+    """No more reminders in that date's month, for anyone."""
+    set_setting(conn, "ids_test_dismissed", date[:7])
+
+
 def set_setting(conn, name: str, value: str) -> None:
     conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, value))
     conn.commit()

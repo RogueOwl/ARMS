@@ -38,6 +38,15 @@ from arms.screens.optics import AssignOpticModal
 from arms.selectable import CheckableDataTable
 
 
+_ids_test_due = _db.ids_test_due
+
+
+@pytest.fixture(autouse=True)
+def _no_ids_reminder(monkeypatch):
+    """It would cover the Dashboard after every login."""
+    monkeypatch.setattr(_db, "ids_test_due", lambda conn, user_id: False)
+
+
 @contextlib.contextmanager
 def _redirected_banner_path():
     """Every test that boots ArmsApp must use this - LoginScreen/BootstrapScreen
@@ -3490,6 +3499,8 @@ async def run():
 
         await check("login")
         app.login(db.get_user_by_username(app.conn, "bob"))
+        await check("IDS reminder")
+        await pilot.press("escape")
         await check("dashboard")
         for name in ("weapons", "signout", "signin", "maintenance", "branding"):
             app.screen.query_one("#" + name).press()
@@ -4500,6 +4511,71 @@ def test_browse_for_documents(monkeypatch, tmp_path):
             assert app.screen.query("#import_path")
             await press("cancel")
             assert app.screen is screen
+
+    with _redirected_banner_path():
+        asyncio.run(run())
+
+
+def test_ids_reminder(monkeypatch, tmp_path):
+    from arms.screens.dashboard import DashboardScreen
+    from arms.screens.ids_reminder import IDSReminderModal
+
+    today = ["2027-01-04"]
+    monkeypatch.setattr(_db, "ids_test_due", _ids_test_due)
+    monkeypatch.setattr(_db, "now_str", lambda: today[0])
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def reminded(username, date):
+                """Log in, and leave the reminder open if there is one."""
+                if app.current_user:
+                    app.logout()
+                    await pilot.pause()
+                today[0] = date
+                await _login(app, pilot, username, "secretpass")
+                await pilot.pause()
+                assert app.current_user["username"] == username
+                assert isinstance(app.screen, (DashboardScreen, IDSReminderModal))
+                return isinstance(app.screen, IDSReminderModal)
+
+            for name in ("alice", "bob"):
+                salt, hashed = _auth.hash_password("secretpass")
+                _db.create_user(app.conn, name, hashed, salt)
+            app.switch_screen(LoginScreen())
+            await pilot.pause()
+
+            # Logging out without an answer changes nothing.
+            assert await reminded("alice", "2027-01-04")
+            assert "January 2027" in str(app.screen.query_one(".stats").render())
+            for button in app.screen.query("Button"):
+                assert app.screen.region.contains_region(button.region)
+            assert await reminded("alice", "2027-01-04")
+
+            # Snoozing lasts until the next day, for that armorer only. A stray
+            # Enter snoozes rather than dismisses.
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, DashboardScreen)
+            assert not await reminded("alice", "2027-01-04")
+            assert await reminded("bob", "2027-01-04")
+            await pilot.press("escape")
+            assert not await reminded("bob", "2027-01-04")
+            assert await reminded("alice", "2027-01-05")
+
+            # Dismissing lasts until the next month, for everyone.
+            await pilot.press("alt+d")
+            await pilot.pause()
+            assert isinstance(app.screen, DashboardScreen)
+            assert not await reminded("alice", "2027-01-31")
+            assert not await reminded("bob", "2027-01-31")
+            assert await reminded("bob", "2027-02-01")
+
+            # Still open when the next month starts: that month isn't dismissed.
+            today[0] = "2027-03-01"
+            await _press(app, pilot, "dismiss")
+            assert await reminded("alice", "2027-03-01")
 
     with _redirected_banner_path():
         asyncio.run(run())

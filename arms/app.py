@@ -17,6 +17,7 @@ from arms import backup, branding, console, db, storage
 from arms.button import button_for_key
 from arms.screens.bootstrap import BootstrapScreen
 from arms.screens.dashboard import DashboardScreen
+from arms.screens.ids_reminder import IDSReminderModal
 from arms.screens.login import LoginScreen
 
 
@@ -70,6 +71,8 @@ class ArmsApp(App):
         self.idle_minutes = db.get_idle_minutes(self.conn)
         self._last_used = _now()
         self.switch_screen(DashboardScreen())
+        if db.ids_test_due(self.conn, self.current_user["id"]):
+            self.push_screen(IDSReminderModal())
         # Also here, since ARMS may be left running for days.
         try:
             backup.auto_backup(self.db_path)
