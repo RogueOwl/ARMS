@@ -26,7 +26,7 @@ class IDSReminderModal(ModalScreen[None]):
         with Vertical(classes="form-box"):
             yield Static(
                 f"[b]Monthly IDS test[/b]\n\n"
-                f"The IDS (alarm system) needs to be tested for {month}.\n\n"
+                f"The IDS needs to be tested for {month}.\n\n"
                 "Snooze reminds you again tomorrow. Dismiss ends the reminder "
                 "for all armorers until next month.",
                 classes="stats",
