@@ -8,11 +8,21 @@
 # venv's copied interpreter is ABI-matched to the Fedora release it
 # targets. Override the release with ARMS_RPM_BUILD_IMAGE
 # (e.g. fedora:41); the default is fedora:latest.
+#
+# Builds for this machine's architecture unless ARMS_RPM_ARCH says otherwise
+# (x86_64 or aarch64). Building for another architecture runs the container
+# under emulation, which needs QEMU registered with binfmt_misc.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$REPO_ROOT/dist"
 BUILD_IMAGE="${ARMS_RPM_BUILD_IMAGE:-fedora:latest}"
+
+case "${ARMS_RPM_ARCH:-$(uname -m)}" in
+    amd64|x86_64) PLATFORM=linux/amd64 ;;
+    arm64|aarch64) PLATFORM=linux/arm64 ;;
+    *) echo "error: unsupported architecture '${ARMS_RPM_ARCH:-$(uname -m)}' (use x86_64 or aarch64)" >&2; exit 1 ;;
+esac
 
 if command -v docker >/dev/null 2>&1; then
     RUNTIME=docker
@@ -28,7 +38,10 @@ VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('$REPO_ROOT/pypro
 
 mkdir -p "$DIST_DIR"
 
+# Always pass --platform: a local copy of the image may be for another
+# architecture, left over from an earlier cross-build.
 "$RUNTIME" run --rm \
+    --platform "$PLATFORM" \
     -v "$REPO_ROOT:/src:ro" \
     -v "$DIST_DIR:/out" \
     -e VERSION="$VERSION" \

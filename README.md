@@ -175,6 +175,28 @@ rolling-release, so there's no fixed version to cross-build against;
 building against whatever `python` is currently installed is the normal
 thing to do. Remove with `sudo pacman -R arms-tui`.
 
+There are packages for `x86_64` (ordinary PCs) and `aarch64` (64-bit ARM, such
+as a Raspberry Pi running [Arch Linux ARM](https://archlinuxarm.org/)). The
+script builds for the machine's own architecture. Set `ARMS_ARCH_ARCH=aarch64`
+or `x86_64` to build for the other one, which needs Docker or Podman and QEMU
+emulation, as for the `.deb`.
+
+### From a Fedora RPM
+
+```bash
+sudo dnf install ./arms-tui-<version>-<rel>.<arch>.rpm
+```
+
+Use the `x86_64` file on an ordinary PC and the `aarch64` file on a 64-bit ARM
+computer; `uname -m` says which one it is. The package only works on the Fedora
+release it was built for, which is in its name (`fc45` is Fedora 45). Remove
+with `sudo dnf remove arms-tui`.
+
+To build it yourself (requires Docker or Podman), run `./scripts/build-rpm.sh`.
+It builds for the machine's own architecture and the latest Fedora release. Set
+`ARMS_RPM_ARCH=aarch64` or `x86_64` to build for the other architecture, which
+needs QEMU emulation, and `ARMS_RPM_BUILD_IMAGE=fedora:NN` for another release.
+
 ### From source
 
 ```bash

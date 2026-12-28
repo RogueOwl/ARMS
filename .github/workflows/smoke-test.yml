@@ -47,7 +47,15 @@ jobs:
           path: dist/*.deb
 
   build-arch:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
 
@@ -57,14 +65,24 @@ jobs:
 
       - name: Build Arch package
         run: ./scripts/build-arch.sh
+        env:
+          ARMS_ARCH_ARCH: ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: arms-tui-pkg
+          name: arms-tui-pkg-${{ matrix.arch }}
           path: dist/*.pkg.tar.*
 
   build-rpm:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
 
@@ -74,8 +92,10 @@ jobs:
 
       - name: Build Fedora RPM
         run: ./scripts/build-rpm.sh
+        env:
+          ARMS_RPM_ARCH: ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: arms-tui-rpm
+          name: arms-tui-rpm-${{ matrix.arch }}
           path: dist/*.rpm
