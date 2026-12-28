@@ -309,7 +309,7 @@ Spec details that matter:
 
 **All three build scripts must exclude a stale `build/` directory** from what gets pip-installed. setuptools reuses an existing `build/lib` instead of re-copying the source, so a leftover one from an earlier local build silently ships old code. This was caught for real: a locally built RPM was missing the admin-role changes even though tests passed. CI never hits it because it uses a fresh checkout. `build-deb.sh`/`build-rpm.sh` and the Arch container branch remove it from their source copy. The Arch host branch deletes `$REPO_ROOT/build` itself, because the PKGBUILD installs straight from the repo.
 
-Validate the same way as the other packages: install the RPM in a clean `fedora` container, then drive the installed venv's `ArmsApp` through `app.run_test()`.
+`scripts/check-package.sh PACKAGE` validates an RPM or Arch package the same way as the .deb: it installs it in a clean container and drives the installed venv's `ArmsApp` through `app.run_test()` up to the Dashboard. CI runs it on every RPM and Arch package it builds, on both architectures, before uploading it. The .deb isn't covered by it yet.
 
 ## AUR packaging
 

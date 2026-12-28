@@ -68,6 +68,9 @@ jobs:
         env:
           ARMS_ARCH_ARCH: ${{ matrix.arch }}
 
+      - name: Check that it installs and runs
+        run: ./scripts/check-package.sh dist/*.pkg.tar.zst
+
       - uses: actions/upload-artifact@v7
         with:
           name: arms-tui-pkg-${{ matrix.arch }}
@@ -94,6 +97,9 @@ jobs:
         run: ./scripts/build-rpm.sh
         env:
           ARMS_RPM_ARCH: ${{ matrix.arch }}
+
+      - name: Check that it installs and runs
+        run: ./scripts/check-package.sh dist/*.rpm
 
       - uses: actions/upload-artifact@v7
         with:
