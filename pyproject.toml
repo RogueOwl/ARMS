@@ -23,4 +23,4 @@ build-backend = "setuptools.build_meta"
 packages = ["arms", "arms.screens"]
 
 [tool.setuptools.package-data]
-arms = ["app.tcss"]
+arms = ["app.tcss", "compliance.dat"]

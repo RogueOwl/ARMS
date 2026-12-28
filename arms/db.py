@@ -108,6 +108,12 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
+-- Encrypted, see compliance.py.
+CREATE TABLE IF NOT EXISTS compliance_marks (
+    item TEXT PRIMARY KEY,
+    data BLOB NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_signouts_item ON signouts(item_id);
 CREATE INDEX IF NOT EXISTS idx_signouts_open ON signouts(item_id, signed_in_at);
 CREATE INDEX IF NOT EXISTS idx_service_item ON service_records(item_id);
@@ -887,4 +893,23 @@ def dismiss_ids_test(conn, date: str) -> None:
 
 def set_setting(conn, name: str, value: str) -> None:
     conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, value))
+    conn.commit()
+
+
+def list_compliance_marks(conn) -> dict[str, bytes]:
+    return {row["item"]: row["data"] for row in conn.execute("SELECT item, data FROM compliance_marks")}
+
+
+def set_compliance_mark(conn, item: str, data: bytes) -> None:
+    conn.execute("INSERT OR REPLACE INTO compliance_marks VALUES (?, ?)", (item, data))
+    conn.commit()
+
+
+def delete_compliance_mark(conn, item: str) -> None:
+    conn.execute("DELETE FROM compliance_marks WHERE item = ?", (item,))
+    conn.commit()
+
+
+def clear_compliance_marks(conn) -> None:
+    conn.execute("DELETE FROM compliance_marks")
     conn.commit()

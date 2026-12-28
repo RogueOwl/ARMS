@@ -1437,7 +1437,7 @@ async def _run_filter_boxes_filter_tables_as_you_type():
 
 
 def test_dashboard_arrow_key_navigation(monkeypatch):
-    monkeypatch.setenv("ARMS_DEDICATED", "1")  # 17 buttons, so the last row is short
+    monkeypatch.delenv("ARMS_DEDICATED", raising=False)  # 19 buttons, so the last row is short
     with _redirected_banner_path():
         asyncio.run(_run_dashboard_arrow_key_navigation())
 
@@ -1462,13 +1462,13 @@ async def _run_dashboard_arrow_key_navigation():
                 ("right", "inventories"),
                 ("right", "documents"),
                 ("right", "publications"),  # wraps onto the next row
+                ("right", "compliance"),
                 ("right", "armorers"),
                 ("right", "branding"),
-                ("right", "printers"),
                 ("down", "logout"),     # short last row: lands on its last button
                 ("down", "logout"),     # already on last row: no-op
-                ("left", "system"),
                 ("left", "backups"),
+                ("left", "printers"),
                 ("up", "publications"),
                 ("up", "weapon_cards"),
                 ("up", "optics"),
@@ -4649,7 +4649,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
 
             app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
             await pilot.pause()
-            assert len(app.screen.query(".menu-grid Button")) == 19
+            assert len(app.screen.query(".menu-grid Button")) == 20
             _buttons_on_screen(app)
             await press("documents")
             screen = app.screen
@@ -4954,6 +4954,232 @@ def test_ids_reminder(monkeypatch, tmp_path):
             today[0] = "2027-03-01"
             await _press(app, pilot, "dismiss")
             assert await reminded("alice", "2027-03-01")
+
+    with _redirected_banner_path():
+        asyncio.run(run())
+
+
+def _made_up_checklist(folder: Path, monkeypatch):
+    """Nothing of the real one may be in here: this repository is public."""
+    import hashlib
+
+    from arms import compliance
+
+    monkeypatch.setattr(compliance, "DATA", folder / "compliance.dat")
+    monkeypatch.setattr(compliance, "_opened", None)
+    publications = folder / "publications"
+    publications.mkdir()
+    wanted, listed = [], {}
+    for name in ("AR 190-11", "AR 190-13"):
+        data = f"%PDF-1.4\nCover of {name}\n\f1-1. Tea\na. The kettle is descaled\n\f".encode()
+        # Any name will do, as they can be renamed in ARMS.
+        (publications / f"{name} renamed.pdf").write_bytes(data)
+        checksum = hashlib.sha256(data).hexdigest()
+        wanted.append(compliance.Document(name, "1 May 2020", len(data), checksum))
+        listed[name.removeprefix("AR ")] = [name, len(data), checksum]
+    listed["9-9"] = ["AR 9-9", 5, "0" * 64]
+    monkeypatch.setattr(compliance, "DOCUMENTS", tuple(wanted))
+
+    def item(title, references, fix, now=False):
+        return dict(title=title, check=f"{title}?", when="Daily", applies="", now=now, references=references, fix=fix)
+
+    kettle = "{190-11|1-1a|2|kettle is descaled}"
+    data = {
+        "publications": listed,
+        "sections": [
+            {"title": "Tea", "intro": "About [b] tea.", "items": [
+                item("Kettle clean", [kettle], [f"Descale it {kettle}.", "See {#Cups counted}."], now=True),
+                item("Leaves dry", [kettle, "{9-9|2-2|1|dry}"], ["Dry them."]),
+            ]},
+            {"title": "Cups", "intro": "", "items": [item("Cups counted", [kettle], ["Count them."])]},
+        ],
+        "guides": [{"title": "Spills", "blocks": [
+            ["heading", "First"], ["text", f"Mop {kettle}."], ["steps", ["Stop", "Mop"]], ["list", ["Dry"]],
+            ["table", [["Spill", "Tool"], ["Small", "Cloth"]]],
+        ]}],
+    }  # fmt: skip
+    compliance.write(publications, data, compliance.DATA)
+    return data, publications
+
+
+def test_compliance_encryption(monkeypatch, tmp_path):
+    from arms import compliance
+
+    data, folder = _made_up_checklist(tmp_path, monkeypatch)
+    for size in (0, 1, 15, 16, 17, 1000):
+        sealed = compliance.seal(b"key", b"x" * size, "a")
+        assert compliance.unseal(b"key", sealed, "a") == b"x" * size
+        changed = sealed[:20] + bytes([sealed[20] ^ 1]) + sealed[21:]
+        for wrong in ((b"kez", sealed, "a"), (b"key", sealed, "b"), (b"key", changed, "a"), (b"key", b"", "a")):
+            with pytest.raises(ValueError):
+                compliance.unseal(*wrong)
+
+    checklist = compliance.unlock(folder)
+    assert [item.number for item in checklist.items] == ["1.1", "1.2", "2.1"]
+    assert checklist.text(checklist.items[0].fix[0]) == "Descale it [AR 190-11, 1-1a, p. 2]."
+    assert checklist.text(checklist.items[0].fix[1]) == "See 2.1."
+
+    # What's public (the checksums) isn't enough to open it.
+    key = compliance.document_key(folder)
+    checksums = [bytes.fromhex(document.sha256) for document in compliance.DOCUMENTS]
+    for guess in (*checksums, b"".join(checksums), compliance._hash(b"ARMS compliance checklist", b"".join(checksums))):
+        assert guess != key
+        with pytest.raises(ValueError):
+            compliance.unseal(guess, compliance.DATA.read_bytes(), "checklist")
+
+    # One changed byte, of the same size, locks it again, though it was open.
+    path = folder / "AR 190-13 renamed.pdf"
+    original = path.read_bytes()
+    path.write_bytes(original.replace(b"Tea", b"Tee"))
+    with pytest.raises(compliance.Locked, match="AR 190-13 of 1 May 2020: AR 190-13 renamed.pdf is a different"):
+        compliance.unlock(folder)
+    assert compliance._opened is None
+    path.unlink()
+    with pytest.raises(compliance.Locked, match="AR 190-13 of 1 May 2020: not there"):
+        compliance.unlock(folder)
+    path.write_bytes(original)
+    compliance.unlock(folder)
+    compliance.DATA.write_bytes(b"damaged")
+    monkeypatch.setattr(compliance, "_opened", None)
+    with pytest.raises(compliance.Locked, match="Reinstall"):
+        compliance.unlock(folder)
+
+
+def test_shipped_compliance_checklist():
+    """Encrypted, and packaged."""
+    import zlib
+
+    from arms import compliance
+
+    data = compliance.DATA.read_bytes()
+    assert len(data) > 10000 and len(data) % 16 == 0
+    assert len(zlib.compress(data, 9)) >= len(data), "it isn't encrypted"
+    assert compliance.DATA.name in (Path(__file__).parent.parent / "pyproject.toml").read_text()
+
+
+def test_compliance_screen(monkeypatch, tmp_path):
+    """Check, note, read and lock, on an 80x24 terminal."""
+    from arms import compliance
+    from arms.screens.compliance import ComplianceScreen, GuideScreen, ItemScreen
+    from arms.screens.publications import ReaderScreen
+
+    monkeypatch.delenv("ARMS_DEDICATED", raising=False)
+    _fake_pdftotext(tmp_path / "bin", monkeypatch)
+    _, folder = _made_up_checklist(tmp_path, monkeypatch)
+    locked_away = tmp_path / "AR.pdf"
+    needed = folder / "AR 190-11 renamed.pdf"
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24), notifications=True) as pilot:
+
+            async def settle():
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                await pilot.pause()
+
+            async def press(button_id):
+                await _press(app, pilot, button_id)
+                await settle()
+
+            async def key(*keys):
+                await pilot.press(*keys)
+                await settle()
+
+            def text_of(selector):
+                return str(app.screen.query_one(selector).render())
+
+            def shown():
+                area = app.screen.query_one("#compliance_text")
+                return "\n".join(strip.text for strip in area.render_lines(area.region.reset_offset))
+
+            def rows():
+                table = app.screen.query_one("#compliance_table", DataTable)
+                return [[str(cell) for cell in table.get_row_at(i)] for i in range(table.row_count)]
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await settle()
+            needed.rename(locked_away)
+            await press("compliance")
+            screen = app.screen
+            assert "AR 190-11 of 1 May 2020: not there." in text_of("#compliance_status")
+            assert rows() == [] and [b.id for b in screen.query(Button) if b.display] == ["back"]
+            await press("back")
+            locked_away.rename(needed)
+
+            await press("compliance")
+            screen = app.screen
+            assert isinstance(screen, ComplianceScreen)
+            _buttons_on_screen(app)
+            assert "3 checks: 0 GO, 0 NO-GO, 0 N/A, 3 to do" in text_of("#compliance_status")
+            assert len(rows()) == 3
+
+            await key("enter")
+            assert isinstance(app.screen, ItemScreen)
+            _buttons_on_screen(app)
+            assert "Kettle clean?" in shown() and "NOW:" in shown() and "About [b] tea." in shown()
+            app.screen.query_one("#note", Input).value = "Limescale [b]"
+            await key("alt+o")
+            # Stays, to show how to fix it.
+            assert "NO-GO (alice, " in text_of("#compliance_heading") and "Descale it" in shown()
+            await key("alt+r")  # only one reference, so no list
+            assert isinstance(app.screen, ReaderScreen) and app.screen.page == 2
+            assert "page 2 of 2" in text_of("#reader_status")
+            await key("escape")
+            await key("alt+x", "alt+g")
+            assert "Cups counted?" in shown(), "GO goes to the next one"
+            await key("alt+v")
+            assert "GO (alice, " in text_of("#compliance_heading")
+            await key("alt+r", "down", "enter")
+            assert isinstance(app.screen, ItemScreen), "AR 9-9 isn't there"
+            assert any("AR 9-9" in notification.message for notification in app._notifications)
+
+            # A note is kept without a result, and by leaving.
+            await key("alt+x")
+            app.screen.query_one("#note", Input).value = "Later"
+            await key("escape")
+            assert app.screen is screen
+            assert [row[2:] for row in rows()] == [["[b]NO-GO[/b]", "Limescale \\[b]"], ["GO", ""], ["", "Later"]]
+            assert screen.query_one("#compliance_table", DataTable).cursor_row == 2
+            await press("show")
+            assert [row[0] for row in rows()] == ["2.1"]
+            await press("show")
+            assert [row[0] for row in rows()] == ["1.1"]
+            await press("show")
+
+            # Neither the database nor its size gives anything away.
+            marks = _db.list_compliance_marks(app.conn)
+            assert len(marks) == 3 and len({len(data) for data in marks.values()}) == 1
+            stored = b"".join(path.read_bytes() for path in tmp_path.glob("arms_test.db*"))
+            for word in (b"Limescale", b"NO-GO", b"Kettle"):
+                assert word not in stored
+
+            await press("guides")
+            await key("enter")
+            assert isinstance(app.screen, GuideScreen)
+            _buttons_on_screen(app)
+            assert "Mop [AR 190-11, 1-1a, p. 2]." in shown() and "2. Mop" in shown() and "Cloth" in shown()
+            await key("escape")
+
+            # Taking a document away locks what's open, and saves nothing.
+            await key("enter")
+            needed.rename(locked_away)
+            await key("alt+n")
+            assert app.screen is screen and rows() == []
+            assert "not there" in text_of("#compliance_status")
+            assert _db.list_compliance_marks(app.conn) == marks
+            locked_away.rename(needed)
+            await press("back")
+            await press("compliance")
+            assert "1 GO, 1 NO-GO, 0 N/A, 1 to do" in text_of("#compliance_status")
+
+            await press("start_over")
+            await press("cancel")
+            assert len(_db.list_compliance_marks(app.conn)) == 3
+            await press("start_over")
+            await press("confirm")
+            assert _db.list_compliance_marks(app.conn) == {}
+            assert "3 to do" in text_of("#compliance_status")
 
     with _redirected_banner_path():
         asyncio.run(run())

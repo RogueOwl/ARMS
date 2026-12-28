@@ -178,6 +178,17 @@ Both are drawn from scratch like the DA 3749, from the official PDFs' content st
 - `PrintPublicationModal` replaces the first-page switch with a Pages box. CUPS only takes `page-ranges` in ascending order, so `page_ranges()` checks that. It raises `ValueError` for a message to show, as `copies()` does.
 - Tests use `_fake_pdftotext()`, as CI may not have the real one.
 
+## Compliance checklist
+
+`ComplianceScreen` (`arms/screens/compliance.py`, "Checklist" on the Dashboard) goes through what the regulations require of an arms room, with a guide to fixing each shortcoming. By request, it and its data are protected: they only open while the original AR 190-11 and AR 190-13 are in the publications folder.
+
+- **Never put any of the checklist's text in the source, tests, documentation, commit messages or release notes.** This repository is public, and the checklist is derived from controlled regulations. It's only here encrypted, as `arms/compliance.dat`. The tests use a made-up one (`_made_up_checklist()`).
+- The key comes from the complete contents of both PDFs (`compliance.document_key()`), not from the checksums in `DOCUMENTS`, which are public. Don't derive it from anything that's in the source. The files are matched by checksum, not by name, as they can be renamed.
+- Results are encrypted with the same key (`compliance_marks`), since they list the room's weaknesses and end up in backups. Each is padded to the same size, and its row's key is an HMAC of the check's title, so changing a title loses its result. The database still shows how many checks were marked. A result that can't be decrypted counts as not checked.
+- Every screen calls `checklist()` before showing or saving anything, and closes if a PDF is gone by then (`ComplianceScreen` stays and says what's missing). `unlock()` is cheap after the first time, as files are only read again when their `stat` changes.
+- It's encrypted with `aes.py` (CBC) and then authenticated with HMAC-SHA256, stdlib-only like the rest.
+- `scripts/compliance.py` exports it to JSON (outside the repository only), checks that every reference's words are in the paragraph and page it gives, and encrypts it again. A new edition of either regulation means new `DOCUMENTS` values, page numbers and `compliance.dat`, and existing results can't be read any more. Export with the old editions first.
+
 ## Drawing XFA forms
 
 `arms/xfa.py` lays out an XFA template and draws it with `arms/pdf.py`, for the Adobe-only forms above. Stdlib-only, like the rest: `arms/pdf_read.py` finds the template in the PDF without a full parser (it tries every stream object), decrypting it with `arms/aes.py` (AES-128/256) or RC4 when it opens without a password, as the Army's forms do (checked against qpdf's encryption: `tests/data/`). It draws blank forms only. `_filled_in()` refuses one whose datasets hold typed values (page numbers and check boxes that are off don't count), since a blank copy would silently leave them out; filling forms from ARMS data would start there.
@@ -201,7 +212,7 @@ Both are drawn from scratch like the DA 3749, from the official PDFs' content st
 
 ## Overdue sign-outs
 
-`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu barely fits an 80x24 terminal. The menu has no gaps between its rows and `#dashboard` takes the full height, so that five rows (up to 20 buttons) fit; it's at 19 on dedicated systems.
+`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu barely fits an 80x24 terminal. The menu has no gaps between its rows and `#dashboard` takes the full height, so that five rows (up to 20 buttons) fit. It's at 20 on dedicated systems, so the next button needs another solution.
 
 ## Backups
 

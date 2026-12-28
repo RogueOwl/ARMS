@@ -437,6 +437,21 @@ all see the same records, once they're in the `arms` group (see "Data").
   Reading and searching need the `pdftotext` command, from `poppler-utils` on
   Debian and Fedora or `poppler` on Arch. Like documents, publications aren't
   part of the backups.
+- **Checklist** - checks whether the arms room complies with the regulations.
+  Each check says what to look for, where the requirement comes from and how to
+  fix a shortcoming, and takes a GO, NO-GO or N/A and a note. **Regulation**
+  opens the paragraph itself in Publications, if it's there. **Guides...** has
+  more, such as what to do about something that can't be fixed right away, and
+  **Start Over** clears all results for the next inspection. It doesn't replace
+  an inspection by your physical security office, or local requirements.
+
+  The checklist only opens while Publications has the original PDFs of AR
+  190-11 (17 January 2019) and AR 190-13 (15 April 2026), under any name. Any
+  other edition or a changed copy doesn't work. ARMS ships the checklist
+  encrypted, and the results are encrypted too, also in backups; the key comes
+  from those two documents. So anyone who can log into ARMS on a computer that
+  has them can open it, and so can anyone else who has both documents and a
+  copy of the files. Without them, the results can't be read, so keep both PDFs.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the
   network, or takes an IP address. Most network printers need no driver; for

@@ -41,6 +41,7 @@ class DashboardScreen(Screen):
                 yield Button("In&ventories", id="inventories")
                 yield Button("&Documents", id="documents")
                 yield Button("P&ublications", id="publications")
+                yield Button("&Checklist", id="compliance")
                 yield Button("A&rmorers", id="armorers")
                 yield Button("&Branding", id="branding")
                 yield Button("Pri&nters", id="printers")
@@ -109,6 +110,7 @@ class DashboardScreen(Screen):
         from arms.screens.armorers import ArmorersScreen
         from arms.screens.backups import BackupsScreen
         from arms.screens.branding import BrandingScreen
+        from arms.screens.compliance import ComplianceScreen
         from arms.screens.documents import DocumentsScreen
         from arms.screens.hand_receipts import HandReceiptsScreen
         from arms.screens.inventories import InventoriesScreen
@@ -139,6 +141,7 @@ class DashboardScreen(Screen):
             "inventories": InventoriesScreen,
             "documents": DocumentsScreen,
             "publications": PublicationsScreen,
+            "compliance": ComplianceScreen,
             "armorers": ArmorersScreen,
             "branding": BrandingScreen,
             "printers": PrintersScreen,
