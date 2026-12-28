@@ -18,7 +18,7 @@ chmod 755 /usr/sbin/policy-rc.d
 
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-    "$HERE/arms-tui.deb" cups cups-filters cups-ipp-utils ipp-usb
+    "$HERE/arms-tui.deb" cups cups-filters cups-ipp-utils ipp-usb poppler-utils
 
 # The same setup any other computer can get. Copied from the source tree in
 # case the .deb is from before arms-dedicated existed.

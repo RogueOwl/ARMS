@@ -14,6 +14,7 @@ pkgbase = arms-tui
 	depends = python
 	depends = python-textual
 	optdepends = cups: print the MAL directly to a printer
+	optdepends = poppler: read and search publications
 	optdepends = sudo: set up a dedicated ARMS system with arms-dedicated
 	source = arms-tui-1.7.2.tar.gz::https://github.com/RogueOwl/ARMS/archive/refs/tags/v1.7.2.tar.gz
 	sha256sums = 9c057c389d9af91b2e7d50618dd0ec5327dba360f257ea0539d18f08727253ba

@@ -1461,14 +1461,15 @@ async def _run_dashboard_arrow_key_navigation():
                 ("down", "security_checks"),
                 ("right", "inventories"),
                 ("right", "documents"),
-                ("right", "armorers"),  # wraps onto the next row
+                ("right", "publications"),  # wraps onto the next row
+                ("right", "armorers"),
                 ("right", "branding"),
                 ("right", "printers"),
-                ("right", "backups"),
                 ("down", "logout"),     # short last row: lands on its last button
                 ("down", "logout"),     # already on last row: no-op
                 ("left", "system"),
-                ("up", "armorers"),
+                ("left", "backups"),
+                ("up", "publications"),
                 ("up", "weapon_cards"),
                 ("up", "optics"),
                 ("up", "weapons"),
@@ -4156,6 +4157,212 @@ def test_documents(monkeypatch, tmp_path):
         asyncio.run(run())
 
 
+def _fake_pdftotext(folder: Path, monkeypatch):
+    """A stand-in whose "text" of a PDF is everything after its first line."""
+    folder.mkdir()
+    (folder / "pdftotext").write_text(
+        '#!/bin/sh\n[ "$1 $2 $3 $5" = "-q -enc UTF-8 -" ] || exit 99\n'
+        'if grep -q BROKEN "$4"; then exit 1; fi\ntail -n +2 "$4"\n'
+    )
+    (folder / "pdftotext").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_publication_text(monkeypatch, tmp_path):
+    from arms import publications
+
+    _fake_pdftotext(tmp_path / "bin", monkeypatch)
+    path = tmp_path / "AR.pdf"
+
+    def pages(text):
+        path.write_text("%PDF-1.4\n" + text)
+        return publications.pages(path)
+
+    # Paragraphs become one line, but not headings, items or table cells.
+    assert pages(
+        "Chapter 4\nPhysical security of arms\n\n"
+        "a. Commanders will make sure that the arms room is\ninventoried at the change of custody \u2013 see\nAR 190\u201311.\n"
+        "b. Short.\x1b[31m\n\fSecond page\n\f"
+    ) == [
+        "Chapter 4\nPhysical security of arms\n\n"
+        "a. Commanders will make sure that the arms room is inventoried at the change of custody - see AR 190-11.\n"
+        "b. Short.[31m",
+        "Second page",
+    ]
+    text = "keys and\nlocks, KEYS AND LOCKS (a+)"
+    assert publications.find(text, " keys  and locks") == [(0, 14), (16, 30)]
+    assert publications.find(text, "(a+)") and not publications.find(text, "  ")
+    assert publications.find("AR 190-11", "190\u201311")
+    # A hyphen at the end of a line gets lost.
+    assert publications.find("the twoperson rule, Two- person", "two-person") == [(4, 13), (20, 31)]
+    assert publications.find("a - b", "-") == [(2, 4)]
+    for text, problem in (("\f\f", "probably a scan"), ("BROKEN", "Could not read the text")):
+        with pytest.raises(publications.PublicationError, match=problem):
+            pages(text)
+    monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
+    with pytest.raises(publications.PublicationError, match="poppler"):
+        pages("changed")
+
+
+def test_publication_text_from_a_real_pdf(tmp_path):
+    import shutil
+
+    from arms import publications
+    from arms.pdf import PDF
+
+    if not shutil.which("pdftotext"):
+        pytest.skip("pdftotext isn't installed")
+    pdf = PDF("AR 190-11")
+    for number in (1, 2):
+        pdf.add_page()
+        pdf.text(72, 700, f"Arms storage, part {number}", 12)
+    (tmp_path / "AR.pdf").write_bytes(pdf.to_bytes())
+    assert publications.pages(tmp_path / "AR.pdf") == ["Arms storage, part 1", "Arms storage, part 2"]
+
+
+def test_publications(monkeypatch, tmp_path):
+    """Import, read, search and print regulations, on an 80x24 terminal."""
+    monkeypatch.delenv("ARMS_DEDICATED", raising=False)
+    _fake_pdftotext(tmp_path / "bin", monkeypatch)
+    (tmp_path / "cups").mkdir()
+    source = tmp_path / "source"
+    source.mkdir()
+    long_page = "\n\n".join(f"Paragraph {n} [b]." for n in range(60)) + "\n\nThe key custodian"
+    (source / "AR 190-11.pdf").write_text(f"%PDF-1.4\nTitle page\n\f{long_page}\n\fKey control, and key\ncustodian again\n\f")
+    (source / "AR 710-2.pdf").write_text("%PDF-1.4\nSupply policy\n\f")
+    (source / "Scan.pdf").write_text("%PDF-1.4\n\f")
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def settle():
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                await pilot.pause()
+
+            async def press(button_id):
+                await _press(app, pilot, button_id)
+                await settle()
+
+            async def enter(box, text):
+                app.screen.query_one(box, Input).value = text
+                app.screen.query_one(box, Input).focus()
+                await pilot.press("enter")
+                await settle()
+
+            def text_of(selector):
+                return str(app.screen.query_one(selector).render())
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            _buttons_on_screen(app)
+            await press("publications")
+            screen = app.screen
+            await press("read_publication")
+            assert "no publication here" in text_of("#documents_error")
+            for name in ("AR 190-11", "AR 710-2", "Scan"):
+                await press("import_document")
+                app.screen.query_one("#import_path", Input).value = str(source / f"{name}.pdf")
+                await press("import_file")
+            assert app.screen is screen
+            assert len(list((tmp_path / "publications").iterdir())) == 3
+            assert not (tmp_path / "documents").exists(), "kept apart from the documents"
+            _buttons_on_screen(app)
+            table = screen.query_one("#documents_table", DataTable)
+
+            # Reading: Page Down goes through a page, then on to the next.
+            table.move_cursor(row=0)
+            table.focus()
+            await pilot.press("enter")
+            await settle()
+            _buttons_on_screen(app)
+            page = app.screen.query_one("#page")
+            assert app.focused is page and page.size.height >= 14
+            assert "page 1 of 3" in text_of("#reader_status") and text_of("#page_text") == "Title page"
+            await pilot.press("pagedown")
+            await settle()
+            assert "page 2 of 3" in text_of("#reader_status") and page.scroll_offset.y == 0
+            assert "Paragraph 0 [b]." in text_of("#page_text")
+            await pilot.press("pagedown")
+            await settle()
+            assert "page 2 of 3" in text_of("#reader_status") and page.scroll_offset.y > 0
+            await pilot.press("right", "right")
+            await settle()
+            assert "page 3 of 3" in text_of("#reader_status")
+            await pilot.press("pageup")
+            await settle()
+            assert "page 2 of 3" in text_of("#reader_status")
+            assert page.scroll_offset.y == page.max_scroll_y > 0
+            await enter("#go_to", "9")
+            assert "no page 9" in text_of("#reader_status")
+            await enter("#go_to", "1")
+            assert "page 1 of 3" in text_of("#reader_status")
+
+            # Find goes from match to match, over line breaks, and around.
+            await enter("#find", "KEY custodian")
+            assert "page 2 of 3" in text_of("#reader_status")
+            assert page.scroll_offset.y > 90, "scrolled to the match"
+            await pilot.press("enter")
+            await settle()
+            assert "page 3 of 3" in text_of("#reader_status")
+            await pilot.press("enter")
+            await settle()
+            assert "page 2 of 3  (from the start again)" in text_of("#reader_status")
+            await enter("#find", "howitzer")
+            assert "Not found" in text_of("#reader_status")
+
+            # Printing suggests the page being read.
+            await press("print_publication")
+            _buttons_on_screen(app)
+            assert app.screen.query_one("#pages", Input).value == "2"
+            args = tmp_path / "cups" / "args"
+            for bad in ("3-1", "2,1", "0", "1-", ","):
+                app.screen.query_one("#pages", Input).value = bad
+                await press("print")
+                assert text_of("#print_error") and not args.exists(), bad
+            app.screen.query_one("#pages", Input).value = "1, 2-3"
+            await press("print")
+            assert "page-ranges=1,2-3" in args.read_text()
+            await press("back")
+            assert app.screen is screen
+            await press("print_document")
+            app.screen.query_one("#pages", Input).focus()
+            await pilot.press("enter")
+            await settle()
+            assert app.screen is screen and "page-ranges" not in args.read_text()
+
+            # Searching all of them says what it couldn't search.
+            await enter("#search_text", "key custodian")
+            _buttons_on_screen(app)
+            results = app.screen.query_one("#search_results", DataTable)
+            assert [results.get_row_at(row)[:3] for row in range(results.row_count)] == [
+                ["AR 190-11", 2, 1], ["AR 190-11", 3, 1],
+            ]  # fmt: skip
+            assert "Found on 2 pages. Not searched: Scan.pdf" in text_of("#search_status")
+            await pilot.press("down", "enter")
+            await settle()
+            assert "AR 190-11: page 3 of 3" in text_of("#reader_status")
+            await pilot.press("escape")
+            await enter("#search_again", "howitzer")
+            assert "Not found. Not searched: Scan.pdf" in text_of("#search_status")
+            await pilot.press("escape")
+            await pilot.pause()
+
+            table.move_cursor(row=2)
+            await press("read_publication")
+            assert "probably a scan" in text_of("#reader_status")
+            for button_id in ("next", "previous"):
+                await press(button_id)
+            await enter("#find", "key")
+            await press("back")
+            await pilot.press("escape")
+            assert app.screen.__class__.__name__ == "DashboardScreen"
+
+    with _redirected_banner_path(), _fake_cups(tmp_path / "cups"):
+        asyncio.run(run())
+
+
 def test_document_names():
     from arms import documents
 
@@ -4442,7 +4649,7 @@ def test_import_documents_from_usb(monkeypatch, tmp_path):
 
             app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
             await pilot.pause()
-            assert len(app.screen.query(".menu-grid Button")) == 18
+            assert len(app.screen.query(".menu-grid Button")) == 19
             _buttons_on_screen(app)
             await press("documents")
             screen = app.screen

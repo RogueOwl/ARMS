@@ -52,7 +52,8 @@ class PrintModal(ModalScreen[bool]):
         yield from ()
 
     def page_ranges(self) -> str:
-        """Which pages to print, such as 1; blank for all of them."""
+        """Which pages to print, such as 1; blank for all of them. Raises
+        ValueError, like copies()."""
         return ""
 
     def copies(self) -> int:
@@ -114,12 +115,13 @@ class PrintModal(ModalScreen[bool]):
                 return
             try:
                 copies = self.copies()
+                page_ranges = self.page_ranges()
             except ValueError as exc:
                 self.query_one("#print_error", Label).update(str(exc))
                 return
             # Until lp answers, a second press would queue a second copy.
             self._set_busy(True)
-            self.run_worker(self._print(select.value, copies))
+            self.run_worker(self._print(select.value, copies, page_ranges))
 
     def on_switch_changed(self, event: Switch.Changed) -> None:
         if event.switch.id == "double_sided":
@@ -139,12 +141,12 @@ class PrintModal(ModalScreen[bool]):
         for button in self.query(Button):
             button.disabled = busy
 
-    async def _print(self, printer: str, copies: int) -> None:
+    async def _print(self, printer: str, copies: int, page_ranges: str) -> None:
         data = self.print_pdf()
         sides = self._sides()
         try:
             await asyncio.to_thread(
-                printing.print_pdf, data, printer, self.job_title, sides, self.page_ranges(), copies
+                printing.print_pdf, data, printer, self.job_title, sides, page_ranges, copies
             )
         except printing.PrintError as exc:
             self.query_one("#print_error", Label).update(str(exc))

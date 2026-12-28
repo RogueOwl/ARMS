@@ -23,12 +23,12 @@ class DocumentError(Exception):
     """The message is fit to show to the user."""
 
 
-def documents_dir(db_path: Path) -> Path:
-    return db_path.parent / "documents"
+def documents_dir(db_path: Path, name: str = "documents") -> Path:
+    return db_path.parent / name
 
 
-def make_documents_dir(db_path: Path) -> Path:
-    folder = documents_dir(db_path)
+def make_documents_dir(db_path: Path, name: str = "documents") -> Path:
+    folder = documents_dir(db_path, name)
     if not folder.is_dir():
         folder.mkdir(mode=0o700, exist_ok=True)
         storage.share(folder)

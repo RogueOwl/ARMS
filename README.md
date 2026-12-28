@@ -238,8 +238,8 @@ file for you.
 ## Data
 
 ARMS keeps everything in `/opt/arms`, shared by every account on the computer:
-the database (`arms.db`), its automatic backups, imported documents, and the
-custom banner.
+the database (`arms.db`), its automatic backups, imported documents and
+publications, and the custom banner.
 
 Only members of the `arms` group can open that folder, since the database
 includes the roster and password hashes. To let an account use ARMS:
@@ -418,6 +418,25 @@ all see the same records, once they're in the `arms` group (see "Data").
   in and saved, is marked "Adobe only" and can only be saved. ARMS also fills
   in DA 2062s and DA 3749s itself, from their own screens. Documents aren't
   part of the backups, so keep the originals.
+- **Publications** - regulations and other publications, to read and search on
+  the screen as well as print. **Import...** works as on the Documents screen,
+  but they're kept apart, in `/opt/arms/publications`. ARMS doesn't download
+  them or check that they're current: get them from
+  [armypubs.army.mil](https://armypubs.army.mil/) in a browser.
+  - **Search their text** finds a word or phrase in all of them and lists the
+    pages it's on. It also says if one couldn't be searched, such as a scan,
+    which has no text.
+  - **Read** (or Enter) opens one. Page Down reads on, Left and Right turn the
+    page, `/` goes to the Find box, where Enter goes to the next match, and the
+    Page box goes to a page. Pages are counted from the start of the PDF, so
+    they can differ from the printed page numbers. Only the text is shown, and
+    tables can come out jumbled: print those pages to see them properly.
+  - **Print...** takes the pages to print, such as `12` or `3,7-9`, and suggests
+    the one you're reading.
+
+  Reading and searching need the `pdftotext` command, from `poppler-utils` on
+  Debian and Fedora or `poppler` on Arch. Like documents, publications aren't
+  part of the backups.
 - **Printers** - add, remove and test printers, resume a paused one, and
   pick the default. **Add...** lists printers it finds on USB and the
   network, or takes an IP address. Most network printers need no driver; for

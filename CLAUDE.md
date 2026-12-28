@@ -167,6 +167,17 @@ Both are drawn from scratch like the DA 3749, from the official PDFs' content st
   - A drive stays mounted from when it's picked until it's left: by importing, Cancel, Look Again or picking another (`_close()` → `system.close_usb()`). If the dialog goes away some other way, such as an idle logout (which skips result callbacks), `on_unmount` unmounts it in a thread. If ARMS dies meanwhile, the next `usb-mount` unmounts first, and `usb_drives()` ignores a leftover mount on `USB_DIR`.
   - A phone is used through `mtp.storages()`/`list_folder()`/`fetch_entries()`, run as the `arms` account after `phone-access` (no new sudoers rule). Fetched files are stored under numbers, never under the phone's names. Handles can point to other files after the phone was replugged, so `fetch_entries()` checks the name and size again first. `documents.import_all()` checks every file (`check_file()`) before importing any, so one that isn't a PDF fails the whole batch and retrying doesn't duplicate the rest.
 
+## Publications
+
+`PublicationsScreen` (`arms/screens/publications.py`, "Publications" on the Dashboard) keeps regulations in `publications/` next to the database, by request separate from Documents, which was to stay as it is. It subclasses `DocumentsScreen` (`folder_name`, `what` and `print_modal` are what differs, and it has the same widget ids), so importing, renaming and deleting are the same code. Textual runs the base class's `on_...` handlers as well as the subclass's, so `on_button_pressed` calls `prevent_default()` for its own button.
+
+- ARMS doesn't download them. armypubs.army.mil's `robots.txt` disallows all automated access (December 2026), so don't add that without the Army Publishing Directorate's permission.
+- `arms/publications.py` gets the text from `pdftotext`, an optional dependency in every package like CUPS. It's run without `-layout`, which would read straight across the columns of older regulations. `_tidy()` turns dashes and curly quotes into plain ones, so that searching for `190-11` finds it as printed and the console font can show it, and joins the lines of a paragraph. `pdftotext` drops a hyphen at the end of a line, so `find()` treats hyphens in the query as optional. Text is remembered in memory per file (path, mtime, size). It all blocks, so screens call it through `asyncio.to_thread`.
+- `search()` lists what it couldn't search (scans, damaged files) in `Results.problems`, and `SearchScreen` always shows it, so that "Not found" never hides an unsearched regulation. Keep that.
+- `ReaderScreen` shows one PDF page at a time. `PageText` handles its keys, and needs the focus for them.
+- `PrintPublicationModal` replaces the first-page switch with a Pages box. CUPS only takes `page-ranges` in ascending order, so `page_ranges()` checks that. It raises `ValueError` for a message to show, as `copies()` does.
+- Tests use `_fake_pdftotext()`, as CI may not have the real one.
+
 ## Drawing XFA forms
 
 `arms/xfa.py` lays out an XFA template and draws it with `arms/pdf.py`, for the Adobe-only forms above. Stdlib-only, like the rest: `arms/pdf_read.py` finds the template in the PDF without a full parser (it tries every stream object), decrypting it with `arms/aes.py` (AES-128/256) or RC4 when it opens without a password, as the Army's forms do (checked against qpdf's encryption: `tests/data/`). It draws blank forms only. `_filled_in()` refuses one whose datasets hold typed values (page numbers and check boxes that are off don't count), since a blank copy would silently leave them out; filling forms from ARMS data would start there.
@@ -190,7 +201,7 @@ Both are drawn from scratch like the DA 3749, from the official PDFs' content st
 
 ## Overdue sign-outs
 
-`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu barely fits an 80x24 terminal. The menu has no gaps between its rows and `#dashboard` takes the full height, so that five rows (up to 20 buttons) fit; it's at 18 on dedicated systems.
+`signouts.expected_return_at` is optional. `SignOutScreen` only accepts a real date, normalized by `db.parse_date()` and checked before any personnel row is created. Rows from before that check can hold any text ("Friday"), so always go through `db.is_overdue()`, which treats those as not overdue, and `escape()` the value for display. Due today isn't overdue. Overdue is computed, never stored. The Dashboard's count shares the "Logged in as" line because the menu barely fits an 80x24 terminal. The menu has no gaps between its rows and `#dashboard` takes the full height, so that five rows (up to 20 buttons) fit; it's at 19 on dedicated systems.
 
 ## Backups
 
@@ -226,7 +237,7 @@ The banner is *not* nested inside `.form-box` (which is a fixed `width: 60`) —
 
 ## Data location
 
-Everything is in `/opt/arms` (`storage.DATA_DIR`): `arms.db`, `backups/`, `documents/` and `banner.txt`, shared by all Linux accounts. See `arms/storage.py`.
+Everything is in `/opt/arms` (`storage.DATA_DIR`): `arms.db`, `backups/`, `documents/`, `publications/` and `banner.txt`, shared by all Linux accounts. See `arms/storage.py`.
 - The folder is `2770 root:arms`, created by `arms-dedicated data-folder`, which every package runs after installing. Don't loosen it: the database holds the roster and password hashes. Accounts need to be in the `arms` group, and `main()` exits with instructions if they aren't. Never fall back to a private database, as records would end up in two places.
 - Anything new that's written there must go through `storage.share()`, or other accounts can't write to it. It only acts in a setgid, group-writable folder, so files elsewhere (`--db-path`, USB backups) keep their private permissions.
 - Up to 0.15.3 the files were under each account's home. `storage.prepare()` moves them, only from `main()` and only for the default path. It never replaces an existing `/opt/arms/arms.db`, refuses while the old database is open in another ARMS, and renames the old file instead of deleting it.

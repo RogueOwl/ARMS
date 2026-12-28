@@ -40,6 +40,7 @@ class DashboardScreen(Screen):
                 yield Button("SF &701/702", id="security_checks")
                 yield Button("In&ventories", id="inventories")
                 yield Button("&Documents", id="documents")
+                yield Button("P&ublications", id="publications")
                 yield Button("A&rmorers", id="armorers")
                 yield Button("&Branding", id="branding")
                 yield Button("Pri&nters", id="printers")
@@ -116,6 +117,7 @@ class DashboardScreen(Screen):
         from arms.screens.optics import OpticsScreen
         from arms.screens.personnel import PersonnelScreen
         from arms.screens.printers import PrintersScreen
+        from arms.screens.publications import PublicationsScreen
         from arms.screens.security_checks import SecurityChecksScreen
         from arms.screens.signin import SignInScreen
         from arms.screens.signout import SignOutScreen
@@ -136,6 +138,7 @@ class DashboardScreen(Screen):
             "security_checks": SecurityChecksScreen,
             "inventories": InventoriesScreen,
             "documents": DocumentsScreen,
+            "publications": PublicationsScreen,
             "armorers": ArmorersScreen,
             "branding": BrandingScreen,
             "printers": PrintersScreen,

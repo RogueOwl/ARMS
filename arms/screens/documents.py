@@ -209,6 +209,11 @@ class RenameDocumentModal(ModalScreen["Path | None"]):
 
 
 class DocumentsScreen(Screen):
+    # PublicationsScreen changes these.
+    folder_name = "documents"
+    what = "document"
+    print_modal = PrintDocumentModal
+
     BINDINGS = [("escape", "go_back", "Back")]
 
     def compose(self) -> ComposeResult:
@@ -243,7 +248,7 @@ class DocumentsScreen(Screen):
         self._reload()  # someone else may have changed them meanwhile
 
     def _folder(self) -> Path:
-        return documents.documents_dir(self.app.db_path)
+        return documents.documents_dir(self.app.db_path, self.folder_name)
 
     def _reload(self, follow: str | None = None) -> None:
         """Keeps the cursor on the same document (or on `follow`), as reloading
@@ -279,7 +284,7 @@ class DocumentsScreen(Screen):
     def _selected(self) -> Path | None:
         table = self.query_one("#documents_table", SortableDataTable)
         if not table.row_count:
-            self.query_one("#documents_error", Label).update("There's no document here. Import one first.")
+            self.query_one("#documents_error", Label).update(f"There's no {self.what} here. Import one first.")
             return None
         key = table.coordinate_to_cell_key(Coordinate(table.cursor_row, 0)).row_key.value
         return self._folder() / key
@@ -292,9 +297,9 @@ class DocumentsScreen(Screen):
             self.app.pop_screen()
         elif button_id == "import_document":
             try:
-                folder = documents.make_documents_dir(self.app.db_path)
+                folder = documents.make_documents_dir(self.app.db_path, self.folder_name)
             except OSError as exc:
-                error.update(f"Could not make the documents folder: {exc.strerror or exc}")
+                error.update(f"Could not make the {self.what}s folder: {exc.strerror or exc}")
                 return
             self.app.push_screen(ImportFileModal(folder))
         elif button_id == "rename_document" and (path := self._selected()):
@@ -306,7 +311,7 @@ class DocumentsScreen(Screen):
                 error.update(str(exc))
                 self._reload()
                 return
-            self.app.push_screen(PrintDocumentModal(path, data))
+            self.app.push_screen(self.print_modal(path, data))
         elif button_id == "delete_document" and (path := self._selected()):
             self.app.push_screen(
                 ConfirmModal(f"Delete {escape(path.name)}? It can't be printed from ARMS again.", "&Delete"),
