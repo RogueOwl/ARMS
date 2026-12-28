@@ -90,7 +90,9 @@ VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml',
     -e PKGEXT="$PKGEXT" \
     "$BUILD_IMAGE" \
     bash -euc '
-        pacman -Sy --noconfirm --needed python >/dev/null
+        # Docker can block the sandbox that pacman downloads in (seen with the
+        # ARM image). Signatures are still checked.
+        pacman -Sy --disable-sandbox --noconfirm --needed python >/dev/null
 
         # makepkg refuses to run as root, so build as an unprivileged user.
         useradd -m builder
