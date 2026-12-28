@@ -735,6 +735,20 @@ def list_item_types(conn) -> list[str]:
     return [types[key] for key in sorted(types)]
 
 
+def list_item_counts(conn) -> list[tuple[str, str, int]]:
+    """(name, material number, how many ARMS has) for each type of weapon,
+    then for each type of optic. Signed-out ones count too."""
+    numbers = get_material_numbers(conn)
+    counts = []
+    for query in ("SELECT nomenclature AS name FROM weapons", "SELECT optic_type AS name FROM optics"):
+        types: dict[str, list] = {}
+        for row in conn.execute(query + " ORDER BY id"):
+            key = item_type_key(row["name"])
+            types.setdefault(key, [" ".join(row["name"].split()), 0])[1] += 1
+        counts += [(types[key][0], numbers.get(key, ""), types[key][1]) for key in sorted(types)]
+    return counts
+
+
 def get_material_numbers(conn) -> dict[str, str]:
     """Material numbers (NSNs) by item_type_key()."""
     rows = conn.execute("SELECT item_type, material_number FROM material_numbers")

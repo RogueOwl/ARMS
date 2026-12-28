@@ -368,7 +368,9 @@ all see the same records, once they're in the `arms` group (see "Data").
   "Arms Room" in the FROM box. The items are entered on this screen (stock
   number, item description and QTY AUTH) and remembered. They print in the order shown, which
   **Move Up** and **Move Down** change. They're separate from the
-  weapons and optics in ARMS, which don't have to match. UI and columns A-F
+  weapons and optics in ARMS, which don't have to match. Those are shown in the
+  top right corner, with the material number and count of each type: press Enter
+  on one to copy it into a new item. UI and columns A-F
   are left blank to write in. The two forms are always on separate sheets. With more than
   19 rows, a form continues on the back of its sheet, on a printer that prints on
   both sides. If you print a saved PDF of such a long list yourself, print it

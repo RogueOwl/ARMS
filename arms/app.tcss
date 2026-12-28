@@ -176,9 +176,28 @@ Input.filter {
     max-height: 30vh;
 }
 
-/* Room for its seven buttons in one row at 80 columns. */
+/* What ARMS has, in the top right corner, beside the help text. */
+#inventory_top {
+    height: auto;
+    margin-bottom: 1;
+}
+
+#inventory_help {
+    width: 1fr;
+    height: auto;
+    margin-right: 2;
+}
+
+#arms_counts {
+    width: 48;
+    max-height: 22vh;
+}
+
+/* Room for its seven buttons in one row, and for both tables above them, at 80x24. */
 #inventories {
     width: 100%;
+    height: 100%;
+    padding: 0 2;
 }
 
 /* Wider than other dialogs: room for long file names. */

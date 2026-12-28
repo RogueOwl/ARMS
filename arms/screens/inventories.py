@@ -3,7 +3,7 @@ DA 2062s listing the same items.
 
 The items are kept only here. They're what the arms room counts, such as "M4
 Carbine" with how many there should be, so they needn't match the weapons and
-optics in ARMS.
+optics in ARMS. Those are only shown in the corner, to copy from.
 """
 
 from __future__ import annotations
@@ -40,16 +40,18 @@ class PrintInventoriesModal(PrintModal):
 
 
 class InventoryItemModal(ModalScreen[bool]):
-    """Add an inventory item, or edit one if given its row."""
+    """Add an inventory item, or edit one if given its row. `copy_from` fills
+    in the form for a new one."""
 
-    def __init__(self, item=None) -> None:
+    def __init__(self, item=None, copy_from: dict | None = None) -> None:
         super().__init__()
         self.item = item
+        self.copy_from = copy_from
 
     def compose(self) -> ComposeResult:
-        item = self.item
+        item = self.item or self.copy_from
         with VerticalScroll(classes="form-box tight"):
-            yield Static("Edit Item" if item else "Add Item", classes="stats")
+            yield Static("Edit Item" if self.item else "Add Item", classes="stats")
             yield Input(
                 item["stock_number"] if item else "",
                 placeholder="Stock number, e.g. 1005-01-231-0973 (optional)",
@@ -101,11 +103,13 @@ class InventoriesScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(classes="panel", id="inventories"):
-            yield Static(
-                "Prints an opening and a closing inventory listing these items. "
-                "They're separate from the weapons and optics in ARMS.",
-                classes="stats",
-            )
+            with Horizontal(id="inventory_top"):
+                yield Static(
+                    "Prints an opening and closing inventory of the items below. "
+                    "Enter on a type at the right copies it to them.",
+                    id="inventory_help",
+                )
+                yield SortableDataTable(id="arms_counts", cursor_type="row")
             yield SortableDataTable(id="inventory_items", cursor_type="row")
             yield Label("", id="error", classes="error")
             with Horizontal(classes="actions compact"):
@@ -119,6 +123,13 @@ class InventoriesScreen(Screen):
         yield Footer()
 
     def on_mount(self) -> None:
+        counts = self.query_one("#arms_counts", SortableDataTable)
+        counts.add_columns("In ARMS", "Material #", "Count")
+        self._counts = db.list_item_counts(self.app.conn)
+        counts.load_rows(
+            ((escape(name), escape(number), count), str(n), "")
+            for n, (name, number, count) in enumerate(self._counts)
+        )
         table = self.query_one("#inventory_items", SortableDataTable)
         table.add_columns("Stock Number", "Item Description", "QTY AUTH")
         self._reload()
@@ -145,6 +156,12 @@ class InventoriesScreen(Screen):
         row_key, _ = table.coordinate_to_cell_key(table.cursor_coordinate)
         items = db.list_inventory_items(self.app.conn)
         return next((i for i in items if str(i["id"]) == row_key.value), None)
+
+    def on_data_table_row_selected(self, event: SortableDataTable.RowSelected) -> None:
+        if event.data_table.id == "arms_counts":
+            name, number, count = self._counts[int(event.row_key.value)]
+            copy = {"stock_number": number, "description": name, "quantity": count}
+            self.app.push_screen(InventoryItemModal(copy_from=copy), self._on_item_saved)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id

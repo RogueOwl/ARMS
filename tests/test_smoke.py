@@ -2371,6 +2371,43 @@ def test_hand_receipt_fits_everything():
     assert b"(Page 2 of 2)" in data
 
 
+def test_inventory_counts(tmp_path):
+    """The corner of the Inventories screen: what ARMS has, to copy from."""
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        conn = app.conn
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(conn, _add_user(conn)))
+            for n, name in enumerate(("M4 Carbine", "m4  carbine", "M17 [red]", "M240B", "M249", "M320")):
+                _db.create_weapon(conn, f"R{n}", f"SN-{n}", name)
+            _db.create_optic(conn, "A-1", "ACOG")
+            _db.set_material_number(conn, "M4 CARBINE", "1005-01-231-0973")
+            for n in range(10):
+                _db.save_inventory_item(conn, None, "", f"Item {n}", 1)
+            await pilot.pause()
+            await _press(app, pilot, "inventories")
+            _buttons_on_screen(app)
+            counts = app.screen.query_one("#arms_counts", DataTable)
+            rows = [[str(cell) for cell in counts.get_row_at(n)] for n in range(counts.row_count)]
+            assert rows[0] == ["M17 \\[red]", "", "1"]
+            assert rows[-1] == ["ACOG", "", "1"] and len(rows) == 6, "optics after the weapons"
+            assert ["M4 Carbine", "1005-01-231-0973", "2"] in rows
+
+            # Enter copies one into the form; nothing is saved until Save.
+            counts.focus()
+            counts.move_cursor(row=rows.index(["M4 Carbine", "1005-01-231-0973", "2"]))
+            await pilot.press("enter")
+            await pilot.pause()
+            assert len(_db.list_inventory_items(conn)) == 10
+            await _press(app, pilot, "save")
+            added = tuple(_db.list_inventory_items(conn)[-1])[1:4]
+            assert added == ("1005-01-231-0973", "M4 Carbine", 2)
+            assert app.screen.query_one("#inventory_items", DataTable).row_count == 11
+
+    asyncio.run(run())
+
+
 def test_inventories(tmp_path):
     cups = tmp_path / "cups"
     cups.mkdir()
