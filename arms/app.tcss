@@ -48,7 +48,11 @@ Screen {
 
 #banner_text {
     height: 14;
-    margin-bottom: 1;
+}
+
+/* Fixed, so that typing never moves the buttons below. */
+#banner_size {
+    height: 2;
 }
 
 /* Full width, so that the preview shows a banner as the login screen will. */

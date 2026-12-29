@@ -4259,7 +4259,9 @@ def test_big_text_banner(monkeypatch, tmp_path):
             await pilot.press("A", "space", "1")
             await settle()
             assert shown("#figlet_preview") == "[standard.flf] 76\n  A 1"
-            assert shown("#figlet_status") == "17 columns wide, 2 lines high."
+            assert shown("#figlet_status") == (
+                "17 columns wide, 2 lines high.\nRecommended for this terminal: up to 76 x 7."
+            )
             await pilot.press("pagedown")
             await settle()
             assert shown("#figlet_preview") == "[Zeta.tlf] 76\n  A 1"
@@ -4311,6 +4313,56 @@ def test_big_text_banner(monkeypatch, tmp_path):
 
     with _redirected_banner_path():
         asyncio.run(run())
+
+
+def test_recommended_banner_size(monkeypatch, tmp_path):
+    """The largest recommended banner isn't wrapped, and leaves Log In visible."""
+    _fake_figlet(tmp_path / "bin", monkeypatch)
+
+    async def run(columns, rows):
+        width, height = _branding.max_size(columns, rows)
+        for extra in (0, 1):
+            _branding.set_custom_banner("\n".join(["#" * width] * (height + extra)))
+            app = ArmsApp(db_path=tmp_path / "arms_test.db")
+            async with app.run_test(size=(columns, rows)) as pilot:
+                app.push_screen(LoginScreen())
+                await pilot.pause()
+                assert app.screen.query_one(".banner").size.height == height + extra
+                visible = app.screen.region.contains_region(app.screen.query_one("#login").region)
+                assert visible == (not extra)
+
+    async def branding_screen():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+            from arms.screens.branding import BrandingScreen
+
+            def size():
+                return str(app.screen.query_one("#banner_size", Static).content)
+
+            app.push_screen(BrandingScreen())
+            await pilot.pause()
+            assert size() == "Recommended for this terminal: up to 76 x 7."
+            app.screen.query_one("#banner_text", TextArea).text = "12345\n123\n"
+            await pilot.pause()
+            assert size().startswith("5 columns wide, 2 lines high.\n")
+            await pilot.resize_terminal(120, 40)
+            await pilot.pause()
+            assert size().endswith("up to 116 x 23.")
+
+            await pilot.press("alt+t")
+            await pilot.pause()
+            app.screen.query_one("#figlet_text", TextArea).text = "A"
+            await pilot.resize_terminal(100, 30)
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "] 96" in str(app.screen.query_one("#figlet_preview", Static).content)
+            assert "up to 96 x 13." in str(app.screen.query_one("#figlet_status", Static).content)
+
+    with _redirected_banner_path():
+        asyncio.run(branding_screen())
+        for size in ((80, 24), (120, 40)):
+            asyncio.run(run(*size))
 
 
 def test_big_text_with_the_real_figlet():

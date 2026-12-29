@@ -231,7 +231,10 @@ defaults to an ARMS logo. For unit-specific branding, either:
     Enter starts a new line. Page Up and Page Down go through the fonts, with a
     preview that follows along. **Use
     This** puts the result in the editor, where you can still change it before
-    you Save. It needs the `figlet` command, from the package of that name.
+    you Save. Your
+    text's size is shown with the largest recommended for your terminal: wider
+    banners get broken up, and higher ones push the Log In button off the
+    screen. It needs the `figlet` command, from the package of that name.
     For more fonts, install `toilet-fonts` on Debian, `python3-pyfiglet` on
     Fedora, or `figlet-fonts` and `figlet-fonts-extra` from the AUR on Arch.
 - Or drop your own banner text (any plain text, including your own

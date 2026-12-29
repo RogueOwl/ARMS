@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from pathlib import Path
 
 from rich.markup import escape
@@ -71,6 +72,10 @@ class BigTextModal(ModalScreen[str]):
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         self._redraw()
 
+    def on_resize(self) -> None:
+        if self.is_mounted:
+            self._redraw()
+
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         self._redraw()
 
@@ -82,7 +87,7 @@ class BigTextModal(ModalScreen[str]):
 
     def _redraw(self, use: bool = False) -> None:
         # Exclusive: an earlier drawing that's still running is out of date.
-        self.run_worker(self._draw_text(use), group="figlet", exclusive=True)
+        self.run_worker(partial(self._draw_text, use), group="figlet", exclusive=True)
 
     async def _draw_text(self, use: bool) -> None:
         index = self.query_one("#figlet_fonts", OptionList).highlighted
@@ -94,8 +99,7 @@ class BigTextModal(ModalScreen[str]):
             preview.update("")
             self._status("Type some text first." if use else self.HELP)
             return
-        # As wide as this terminal's login screen, less its scrollbar and margins.
-        width = max(self.app.size.width - 4, 20)
+        width, _ = branding.max_size(*self.app.size)
         try:
             art = await asyncio.to_thread(branding.draw_text, text, self._fonts[index], width)
         except branding.FigletError as exc:
@@ -107,8 +111,7 @@ class BigTextModal(ModalScreen[str]):
             return
         preview.update(art)
         if art:
-            lines = art.split("\n")
-            self._status(f"{max(map(len, lines))} columns wide, {len(lines)} lines high.")
+            self._status(branding.describe_size(art, *self.app.size))
         else:
             self._status("This font doesn't have these characters.")
 
@@ -137,6 +140,7 @@ class BrandingScreen(Screen):
             yield TextArea(
                 branding.get_custom_banner_text(), id="banner_text", soft_wrap=False
             )
+            yield Static("", id="banner_size", markup=False)
             yield Label("", id="status", classes="status")
             with Horizontal(classes="actions compact"):
                 yield Button("&Save", id="save", variant="primary")
@@ -144,6 +148,21 @@ class BrandingScreen(Screen):
                 yield Button("&Reset to Default", id="reset")
                 yield Button("&Back", id="back")
         yield Footer()
+
+    def on_mount(self) -> None:
+        self._show_size()
+
+    def on_resize(self) -> None:
+        if self.is_mounted:
+            self._show_size()
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        self._show_size()
+
+    def _show_size(self) -> None:
+        text = self.query_one("#banner_text", TextArea).text
+        size = branding.describe_size(text, *self.app.size)
+        self.query_one("#banner_size", Static).update(size)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         status = self.query_one("#status", Label)

@@ -8,6 +8,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from rich.cells import cell_len
+
 from arms import storage
 
 DEFAULT_BANNER = """\
@@ -67,6 +69,23 @@ def set_custom_banner(text: str) -> None:
 
 def clear_custom_banner() -> None:
     get_banner_path().unlink(missing_ok=True)
+
+
+def max_size(columns: int, rows: int) -> tuple[int, int]:
+    """The widest and highest banner that suits a terminal of this size."""
+    # The login screen wraps wider lines, which ruins the art. 4 columns are for
+    # its scrollbar and some margin, 17 rows for the form down to Log In.
+    return max(columns - 4, 20), max(rows - 17, 1)
+
+
+def describe_size(banner: str, columns: int, rows: int) -> str:
+    """The banner's size, and the most that suits the terminal."""
+    width, height = max_size(columns, rows)
+    advice = f"Recommended for this terminal: up to {width} x {height}."
+    lines = banner.rstrip("\n").split("\n")
+    if lines == [""]:
+        return advice
+    return f"{max(map(cell_len, lines))} columns wide, {len(lines)} lines high.\n{advice}"
 
 
 def figlet_fonts() -> dict[str, Path]:
