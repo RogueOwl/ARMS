@@ -79,8 +79,9 @@ but not a command line. It needs systemd and `sudo`.
 - **Getting to Linux:** other accounts can still log in with Ctrl+Alt+F2 (and
   Ctrl+Alt+F1 goes back to ARMS), or over SSH. Make sure you know the password
   of one that can use `sudo` first.
-- **Printers:** install CUPS before running it, or run it again afterwards, so
-  that ARMS is allowed to add printers.
+- **Printers:** if CUPS isn't installed yet, **System > Recommended Packages**
+  can do that. If you install it from Linux instead, do so before running this,
+  or run this again afterwards, so that ARMS is allowed to add printers.
 - **Undoing it:** `sudo arms-dedicated disable`, or uninstalling ARMS, brings
   the normal login back. The records stay in `/opt/arms`, and i3 stays installed.
 
@@ -118,6 +119,11 @@ address, clock, disk space and versions, and has:
 
   Only use packages from a source you trust: they get full control of the
   computer, and ARMS can't tell who made them.
+- **Recommended Packages** (administrators only) installs what parts of ARMS
+  need, from the internet: CUPS for printing, `pdftotext` for reading
+  publications, and figlet with more fonts for the login banner. It shows what's
+  missing. On Arch, the extra fonts are only in the AUR and have to be installed
+  from a Linux login.
 - **Restart** and **Shut Down**.
 
 ### Raspberry Pi image

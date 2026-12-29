@@ -244,8 +244,8 @@ Input.filter {
     padding: 0 2;
 }
 
-/* Wider than other dialogs: room for long file names. */
-#file_browser {
+/* Wider than other dialogs: room for long names. */
+#file_browser, #packages_box {
     width: 76;
     max-width: 100%;
 }

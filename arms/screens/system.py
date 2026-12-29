@@ -24,6 +24,7 @@ from arms import documents, system
 from arms.button import Button
 from arms.screens.armorers import ConfirmModal
 from arms.screens.file_browser import HELP, BrowserTable, FolderBrowsing
+from arms.selectable import CheckableDataTable, show_count
 from arms.sortable import SortableDataTable
 
 _MAX_SUGGESTIONS = 50
@@ -72,14 +73,15 @@ class SystemScreen(_SystemActions, Screen):
                 yield Button("&Date and Time...", id="clock")
                 yield Button("Back Up to &USB...", id="usb_backup")
                 yield Button("U&pdates...", id="updates")
-            with Horizontal(classes="actions"):
+            with Horizontal(classes="actions compact"):
+                yield Button("Re&commended Packages...", id="packages")
                 yield Button("&Restart", id="restart", variant="warning")
                 yield Button("&Shut Down", id="shut_down", variant="error")
                 yield Button("&Back", id="back")
         yield Footer()
 
     def on_mount(self) -> None:
-        for button_id in ("network", "updates"):
+        for button_id in ("network", "updates", "packages"):
             self.query_one(f"#{button_id}").display = self._is_admin()
         self.query_one("#network" if self._is_admin() else "#clock", Button).focus()
 
@@ -102,12 +104,13 @@ class SystemScreen(_SystemActions, Screen):
         self._set_error("")
         if button_id == "back":
             self.app.pop_screen()
-        elif button_id in ("network", "updates"):
+        elif button_id in ("network", "updates", "packages"):
             # Hidden for others, but check again rather than trusting that.
             if not self._is_admin():
                 self._set_error("Only administrators can do that.")
                 return
-            self.app.push_screen(NetworkScreen() if button_id == "network" else UpdateModal())
+            screens = {"network": NetworkScreen, "updates": UpdateModal, "packages": PackagesModal}
+            self.app.push_screen(screens[button_id]())
         elif button_id == "clock":
             self.app.push_screen(ClockModal())
         elif button_id == "usb_backup":
@@ -494,7 +497,121 @@ def _close_quietly(drive: system.UsbDrive) -> None:
         pass  # the drive was unplugged, most likely; it's unmounted next time anyway
 
 
-class UpdateModal(_SystemActions, ModalScreen[None]):
+class _InstallModal(_SystemActions, ModalScreen[None]):
+    """Follows what arms-dedicated is installing, in #update_text."""
+
+    async def _follow(self) -> tuple[str, str]:
+        """Returns system.update_progress()'s answer once it's finished."""
+        self._set_busy(True)
+        self._set_error("")
+        while True:
+            try:
+                state, message = await asyncio.to_thread(system.update_progress)
+            except system.CommandError as exc:
+                state, message = "running", str(exc)
+            if state != "running":
+                break
+            self.query_one("#update_text", Static).update(
+                f"Installing. This can take a while. Don't turn off the computer.\n\n{message[:100]}"
+            )
+            await asyncio.sleep(1)
+        self._set_busy(False)
+        return state, message
+
+
+class PackagesModal(_InstallModal):
+    """Installs packages that parts of ARMS need, from the internet. Which ones
+    is up to arms-dedicated, as this runs with the rights of the arms account."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._missing: set[str] = set()
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="form-box", id="packages_box"):
+            yield Static("", id="update_text", classes="stats", markup=False)
+            yield CheckableDataTable(id="packages_table", cursor_type="row")
+            yield Label("", id="system_error", classes="error", markup=False)
+            with Horizontal(classes="actions"):
+                yield Button("&Install", variant="primary", id="install")
+                yield Button("&Restart Now", variant="primary", id="restart")
+                yield Button("&Close", id="close")
+
+    def on_mount(self) -> None:
+        table = self.query_one("#packages_table", CheckableDataTable)
+        table.add_columns("Sel", "For", "Not installed yet")
+        table.focus()
+        self.query_one("#restart").display = False
+        self.run_worker(self._load())
+
+    async def _load(self, text: str = "") -> None:
+        worked, extras = await self._perform("", system.extras)
+        if not worked:
+            self.query_one("#install", Button).disabled = True
+            return
+        self._missing = {extra.key for extra in extras if extra.missing}
+        table = self.query_one("#packages_table", CheckableDataTable)
+        table.load_rows(
+            (("", extra.name, self._describe(extra.missing)), extra.key, "")
+            for extra in extras
+        )
+        table.set_checked(self._missing)
+        if not text:
+            text = (
+                "Parts of ARMS need other packages, which come from the internet. Space ticks what to install."
+                if self._missing
+                else "All recommended packages are installed."
+            )
+        self.query_one("#update_text", Static).update(text)
+
+    @staticmethod
+    def _describe(missing: list[str]) -> str:
+        if not missing:
+            return "Nothing, it's ready"
+        # All of them wouldn't fit on an 80-column terminal.
+        return missing[0] + (f" and {len(missing) - 1} more" if len(missing) > 1 else "")
+
+    def _chosen(self) -> list[str]:
+        return sorted(self.query_one("#packages_table", CheckableDataTable).checked & self._missing)
+
+    def on_checkable_data_table_checked_changed(self, event: CheckableDataTable.CheckedChanged) -> None:
+        show_count(self.query_one("#install", Button), "&Install", len(self._chosen()))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "close":
+            self.dismiss()
+        elif event.button.id == "restart":
+            self.run_worker(self._perform("Restarting...", system.restart))
+        elif event.button.id == "install":
+            chosen = self._chosen()
+            if chosen:
+                self.run_worker(self._install(chosen))
+            else:
+                self._set_error("Tick something that isn't installed yet.")
+
+    async def _install(self, chosen: list[str]) -> None:
+        worked, _ = await self._perform("Starting...", system.start_installing_extras, chosen)
+        if not worked:
+            return
+        table = self.query_one("#packages_table")
+        table.display = False
+        state, message = await self._follow()
+        table.display = True
+        if state != "done":
+            await self._load("The packages could not be installed.")
+            self._set_error(message)
+            self.query_one("#close").focus()
+        elif "printing" in chosen:
+            # The arms account may only manage printers from its next login.
+            await self._load("The packages are installed. Restart the computer before adding a printer.")
+            self.query_one("#restart").display = True
+            self.query_one("#restart").focus()
+        else:
+            await self._load("The packages are installed and ready to use.")
+            self.query_one("#close").focus()
+
+
+class UpdateModal(_InstallModal):
     """Installs Linux updates from the internet, or a new ARMS from a USB
     drive or phone. Can't be closed while that runs, or after ARMS was
     replaced: this one would then load parts of the new version as screens are
@@ -568,19 +685,8 @@ class UpdateModal(_SystemActions, ModalScreen[None]):
 
     async def _watch(self, is_arms: bool) -> None:
         text = self.query_one("#update_text", Static)
-        self._set_busy(True)
         self.query_one("#source").display = False
-        self._set_error("")
-        while True:
-            try:
-                state, message = await asyncio.to_thread(system.update_progress)
-            except system.CommandError as exc:
-                state, message = "running", str(exc)
-            if state != "running":
-                break
-            text.update(f"Installing. This can take a while. Don't turn off the computer.\n\n{message[:100]}")
-            await asyncio.sleep(1)
-        self._set_busy(False)
+        state, message = await self._follow()
         if state == "done":
             text.update("The updates are installed. Restart the computer to finish.")
             self.query_one("#install").display = False

@@ -3049,6 +3049,7 @@ def _fake_system(folder: Path, monkeypatch):
     (folder / "wlan").write_text("unavailable:")
     (folder / "unit").write_text("inactive")
     (folder / "ssh").write_text("inactive")
+    (folder / "extras").write_text("printing:cups ipp-usb\npublications:\nbanner:figlet\n")
     scripts = {
         "sudo": f'cd "{folder}"\necho "run: $*" >> log\nshift 2\ncase "$1" in\n'
         "set-timezone) printf %s \"$2\" > timezone ;;\n"
@@ -3058,10 +3059,11 @@ def _fake_system(folder: Path, monkeypatch):
         "echo 'Error: Timeout expired (45 seconds)' >&2; exit 1; fi\n"
         "echo 'connected:Arms\\: [Room]' > wlan ;;\n"
         "set-ssh) if [ \"$2\" = on ]; then echo active; else echo inactive; fi > ssh ;;\n"
-        "update-linux|update-arms) echo active > unit ;;\n"
+        "update-linux|update-arms|install-extras) echo active > unit ;;\n"
         "wifi-forget) echo disconnected: > wlan ;;\n"
         "set-address) if [ -e denied ]; then echo 'sudo: a password is required' >&2; exit 1; fi ;;\n"
         "esac\n",
+        "arms-dedicated": f'cd "{folder}"\n[ "$*" = extras ] || exit 2\ncat extras\n',
         # `unit` holds the state of the update, `ssh` that of the SSH server.
         "systemctl": f'cd "{folder}"\ncase "$*" in\n'
         '*arms-update*) echo LoadState=loaded; echo "ActiveState=$(cat unit)" ;;\n'
@@ -3609,6 +3611,41 @@ async def _run_system_menu(folder: Path):
         assert log()[-1] == "systemctl reboot"
         app.pop_screen()
 
+        # Recommended packages: what's missing is ticked, and only that gets installed.
+        await press("packages")
+        check_buttons()
+        table = app.screen.query_one("#packages_table", CheckableDataTable)
+        rows = [table.get_row_at(row) for row in range(3)]
+        assert [row[0] for row in rows] == ["*", "", "*"]
+        assert [row[2] for row in rows] == ["cups and 1 more", "Nothing, it's ready", "figlet"]
+        install = app.screen.query_one("#install", Button)
+        assert install.label.plain == "Install (2)"
+        await pilot.press("space", "down", "space")  # not printing; publications has everything
+        await pilot.pause()
+        assert install.label.plain == "Install (1)"
+        (folder / "update.log").write_text("Get:1 figlet\n")
+        await _press(app, pilot, "install")
+        await until(lambda: "Get:1 figlet" in update_text())
+        assert log()[-1] == "arms-dedicated install-extras banner"
+        assert app.screen.query_one("#close", Button).disabled
+        finish("E: No network\nARMS-UPDATE: failed\n")
+        await until(lambda: error() == "No network")
+        await settle()
+        assert "could not be installed" in update_text()
+        await _press(app, pilot, "install")
+        (folder / "extras").write_text("printing:\npublications:\nbanner:\n")
+        finish("ARMS-UPDATE: done\n")
+        await until(lambda: "restart the computer" in update_text().lower())
+        await settle()
+        assert log()[-1] == "arms-dedicated install-extras banner printing"
+        check_buttons()
+        await press("install")
+        assert "isn't installed yet" in error()
+        await press("restart")
+        assert log()[-1] == "systemctl reboot"
+        await press("close")
+        assert app.screen.query("#overview")
+
         # Network settings are for administrators only.
         salt, password_hash = _auth.hash_password("secretpass")
         _db.create_user(app.conn, "bob", password_hash, salt)
@@ -3617,6 +3654,7 @@ async def _run_system_menu(folder: Path):
         await press("system")
         assert not app.screen.query_one("#network").display
         assert not app.screen.query_one("#updates").display
+        assert not app.screen.query_one("#packages").display
 
 
 def test_switches_show_their_state_as_text():

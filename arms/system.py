@@ -567,6 +567,35 @@ def start_arms_update(db_path: Path, drive: UsbDrive) -> None:
     _as_root("update-arms", drive.name, timeout=300)  # phones list their files slowly
 
 
+@dataclass
+class Extra:
+    """Something ARMS can only do, or does better, with other packages."""
+
+    key: str  # as in packaging/arms-dedicated
+    name: str
+    missing: list[str]  # its packages that aren't installed
+
+
+_EXTRAS = {
+    "printing": "Printing, and adding printers",
+    "publications": "Reading and searching publications",
+    "banner": "Big text for the login banner",
+}
+
+
+def extras() -> list[Extra]:
+    found = []
+    for line in _run(["arms-dedicated", "extras"]).splitlines():
+        key, _, missing = line.partition(":")
+        found.append(Extra(key, _EXTRAS.get(key, key), missing.split()))
+    return found
+
+
+def start_installing_extras(keys: list[str]) -> None:
+    """Returns once it has started; see update_progress()."""
+    _as_root("install-extras", *keys)
+
+
 def update_progress() -> tuple[str, str]:
     """(state, message). state is "running", "done", "nothing" (there were no
     updates) or "failed"."""

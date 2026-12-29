@@ -70,6 +70,18 @@ ARMS keeps its data in $DATA. To let an account use ARMS:
 EOF
 }
 
+# Let the Printers screen manage printers. CUPS calls its administrators
+# lpadmin on Debian. Elsewhere use sys, as wheel would also allow sudo.
+allow_printers() {
+    for group in lpadmin sys; do
+        if grep -qsE "^SystemGroup.*[[:space:]]$group([[:space:]]|\$)" /etc/cups/cups-files.conf \
+                && getent group "$group" >/dev/null; then
+            usermod --append --groups "$group" "$ACCOUNT"
+            break
+        fi
+    done
+}
+
 # All that the ARMS account may do as root. Where a rule ends in *, the command
 # itself has to check what it's given.
 write_rules() {
@@ -77,7 +89,8 @@ write_rules() {
     rules="/usr/bin/systemctl poweroff, /usr/bin/systemctl reboot"
     for rule in 'set-clock *' 'set-timezone *' wifi-scan 'wifi-on *' 'wifi-connect *' \
             'wifi-forget *' 'set-address *' 'usb-mount *' usb-unmount phone-access \
-            'set-ssh on' 'set-ssh off' update-linux 'update-arms *'; do
+            'set-ssh on' 'set-ssh off' update-linux 'update-arms *' \
+            'install-extras *'; do
         rules="$rules, /usr/bin/arms-dedicated $rule"
     done
     echo "$ACCOUNT ALL=(root) NOPASSWD: $rules" > "$tmp"
@@ -221,15 +234,7 @@ EOF
     usermod --append --groups "$GROUP" "$ACCOUNT"
     [ -z "$import" ] || import_db "$import"
 
-    # Let the Printers screen manage printers. CUPS calls its administrators
-    # lpadmin on Debian. Elsewhere use sys, as wheel would also allow sudo.
-    for group in lpadmin sys; do
-        if grep -qsE "^SystemGroup.*[[:space:]]$group([[:space:]]|\$)" /etc/cups/cups-files.conf \
-                && getent group "$group" >/dev/null; then
-            usermod --append --groups "$group" "$ACCOUNT"
-            break
-        fi
-    done
+    allow_printers
 
     mkdir -p "$(dirname "$DROPIN")" "$STATE"
     case "$i3" in
@@ -636,6 +641,89 @@ start_update() {
         /usr/bin/arms-dedicated run-update "$@"
 }
 
+# The packages that a part of ARMS needs or is better with. Only these can be
+# installed from ARMS. arms/system.py knows the names of the parts too.
+extra_packages() {
+    if command -v apt-get >/dev/null; then
+        case "$1" in
+            printing) echo "cups cups-filters cups-ipp-utils ipp-usb avahi-daemon libnss-mdns" ;;
+            publications) echo "poppler-utils" ;;
+            banner) echo "figlet toilet-fonts" ;;
+            *) return 1 ;;
+        esac
+    elif command -v dnf >/dev/null; then
+        case "$1" in
+            printing) echo "cups cups-filters cups-ipptool ipp-usb avahi nss-mdns" ;;
+            publications) echo "poppler-utils" ;;
+            banner) echo "figlet python3-pyfiglet" ;;
+            *) return 1 ;;
+        esac
+    elif command -v pacman >/dev/null; then
+        case "$1" in    # more fonts are only in the AUR
+            printing) echo "cups cups-filters ipp-usb avahi" ;;
+            publications) echo "poppler" ;;
+            banner) echo "figlet" ;;
+            *) return 1 ;;
+        esac
+    else
+        return 1
+    fi
+}
+
+has_package() {
+    if command -v apt-get >/dev/null; then
+        [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
+    elif command -v dnf >/dev/null; then rpm -q "$1" >/dev/null 2>&1
+    else pacman -Q "$1" >/dev/null 2>&1; fi
+}
+
+# For each part, "PART:" and the packages it still lacks. Doesn't need root.
+extras() {
+    for part in printing publications banner; do
+        packages="$(extra_packages "$part")" || die "ARMS can't install packages on this Linux"
+        missing=
+        for package in $packages; do
+            has_package "$package" || missing="$missing $package"
+        done
+        echo "$part:${missing# }"
+    done
+}
+
+install_extras() {
+    need_root install-extras
+    [ $# -gt 0 ] || exit 2
+    for part in "$@"; do
+        extra_packages "$part" >/dev/null || die "ARMS can't install that"
+    done
+    start_update --extras "$@"
+}
+
+run_install_extras() {
+    packages= printing=
+    for part in "$@"; do
+        packages="$packages $(extra_packages "$part")" || die "ARMS can't install that"
+        [ "$part" != printing ] || printing=1
+    done
+    if command -v apt-get >/dev/null; then
+        dpkg --configure -a
+        apt-get -o DPkg::Lock::Timeout=300 --error-on=any update
+        apt-get -y -o DPkg::Lock::Timeout=300 --no-install-recommends install $packages
+    elif command -v dnf >/dev/null; then
+        dnf -y install $packages
+    else
+        # Not -Sy: that would mix new packages with the old ones on this computer.
+        pacman -S --needed --noconfirm $packages \
+            || die "the packages could not be installed. Without a network problem, update Linux from a Linux login first (sudo pacman -Syu)"
+    fi
+    if [ -n "$printing" ]; then
+        for service in cups avahi-daemon; do    # Arch leaves new services off
+            systemctl --quiet enable $service.service
+            if systemd_running; then systemctl start $service.service; fi
+        done
+        allow_printers
+    fi
+}
+
 # "NAME VERSION ARCHITECTURE" of a package file.
 describe_package() {
     case "$1" in
@@ -734,7 +822,11 @@ run_update() {
     need_root run-update
     export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
     trap 'echo "ARMS-UPDATE: failed"' EXIT
-    if [ $# -eq 1 ]; then
+    if [ "${1:-}" = --extras ]; then
+        shift
+        run_install_extras "$@"
+        result=done
+    elif [ $# -eq 1 ]; then
         echo "Checking the package..."
         try_package "$1" || die "this package doesn't work on this computer's version of Linux"
         echo "Installing ARMS..."
@@ -795,6 +887,8 @@ case "$command" in
     set-ssh) set_ssh "$@" ;;
     update-linux) start_update ;;
     update-arms) update_arms "$@" ;;
+    extras) extras ;;
+    install-extras) install_extras "$@" ;;
     run-update) run_update "$@" ;;
     -h|--help|help) usage ;;
     *) usage >&2; exit 2 ;;
