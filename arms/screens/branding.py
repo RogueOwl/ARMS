@@ -2,13 +2,121 @@
 
 from __future__ import annotations
 
+import asyncio
+
+from rich.markup import escape
 from textual.app import ComposeResult
-from textual.containers import Horizontal, VerticalScroll
-from textual.screen import Screen
-from textual.widgets import Footer, Header, Label, Static, TextArea
+from textual.containers import Horizontal, ScrollableContainer, Vertical, VerticalScroll
+from textual.screen import ModalScreen, Screen
+from textual.widgets import Footer, Header, Label, OptionList, Static, TextArea
 
 from arms import branding
 from arms.button import Button
+
+
+class BigTextInput(TextArea):
+    """Up and Down move between its lines, so Page Up and Page Down, which it
+    has no use for, change the font."""
+
+    BINDINGS = [
+        ("pageup", "screen.previous_font", "Previous font"),
+        ("pagedown", "screen.next_font", "Next font"),
+    ]
+
+
+class BigTextModal(ModalScreen[str]):
+    """Turns text into big letters with figlet, redrawn with every change."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+    HELP = "Type your text above. Page Up and Page Down change the font."
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._fonts: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="big_text"):
+            with Horizontal(id="big_text_top"):
+                with Vertical():
+                    yield BigTextInput(id="figlet_text")
+                    yield Static(self.HELP, id="figlet_status", markup=False)
+                yield OptionList(id="figlet_fonts")
+            with ScrollableContainer(id="figlet_scroll"):
+                yield Static("", id="figlet_preview", markup=False)
+            with Horizontal(classes="actions"):
+                yield Button("&Use This", id="use", variant="primary")
+                yield Button("&Cancel", id="cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#figlet_text").focus()
+        self.run_worker(self._load_fonts())
+
+    async def _load_fonts(self) -> None:
+        try:
+            self._fonts = await asyncio.to_thread(branding.figlet_fonts)
+        except branding.FigletError as exc:
+            self._status(str(exc))
+            return
+        fonts = self.query_one("#figlet_fonts", OptionList)
+        fonts.add_options([escape(font) for font in self._fonts])
+        default = branding.DEFAULT_FONT
+        fonts.highlighted = self._fonts.index(default) if default in self._fonts else 0
+
+    def _status(self, message: str) -> None:
+        self.query_one("#figlet_status", Static).update(message)
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        self._redraw()
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self._redraw()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "use":
+            self._redraw(use=True)
+        else:
+            self.action_cancel()
+
+    def _redraw(self, use: bool = False) -> None:
+        # Exclusive: an earlier drawing that's still running is out of date.
+        self.run_worker(self._draw_text(use), group="figlet", exclusive=True)
+
+    async def _draw_text(self, use: bool) -> None:
+        index = self.query_one("#figlet_fonts", OptionList).highlighted
+        if index is None:
+            return  # no fonts (yet)
+        text = self.query_one("#figlet_text", TextArea).text.strip()
+        preview = self.query_one("#figlet_preview", Static)
+        if not text:
+            preview.update("")
+            self._status("Type some text first." if use else self.HELP)
+            return
+        # As wide as this terminal's login screen, less its scrollbar and margins.
+        width = max(self.app.size.width - 4, 20)
+        try:
+            art = await asyncio.to_thread(branding.draw_text, text, self._fonts[index], width)
+        except branding.FigletError as exc:
+            preview.update("")
+            self._status(str(exc))
+            return
+        if use and art:
+            self.dismiss(art)
+            return
+        preview.update(art)
+        if art:
+            lines = art.split("\n")
+            self._status(f"{max(map(len, lines))} columns wide, {len(lines)} lines high.")
+        else:
+            self._status("This font doesn't have these characters.")
+
+    def action_previous_font(self) -> None:
+        self.query_one("#figlet_fonts", OptionList).action_cursor_up()
+
+    def action_next_font(self) -> None:
+        self.query_one("#figlet_fonts", OptionList).action_cursor_down()
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class BrandingScreen(Screen):
@@ -19,15 +127,17 @@ class BrandingScreen(Screen):
         with VerticalScroll(classes="panel"):
             yield Static(
                 "Custom ASCII art/text banner shown on the login and account-creation "
-                "screens. Leave blank (or Reset) to use the default ARMS logo instead.",
+                "screens. Leave blank (or Reset) to use the default ARMS logo instead. "
+                "Big Text makes one from your own words.",
                 classes="stats",
             )
             yield TextArea(
                 branding.get_custom_banner_text(), id="banner_text", soft_wrap=False
             )
             yield Label("", id="status", classes="status")
-            with Horizontal(classes="actions"):
+            with Horizontal(classes="actions compact"):
                 yield Button("&Save", id="save", variant="primary")
+                yield Button("Big &Text...", id="big_text_button")
                 yield Button("&Reset to Default", id="reset")
                 yield Button("&Back", id="back")
         yield Footer()
@@ -42,6 +152,8 @@ class BrandingScreen(Screen):
     def _handle(self, button_id: str | None, status: Label) -> None:
         if button_id == "back":
             self.app.pop_screen()
+        elif button_id == "big_text_button":
+            self.app.push_screen(BigTextModal(), self._on_big_text)
         elif button_id == "save":
             text = self.query_one("#banner_text", TextArea).text
             if text.strip():
@@ -54,6 +166,17 @@ class BrandingScreen(Screen):
             branding.clear_custom_banner()
             self.query_one("#banner_text", TextArea).text = ""
             status.update("Reset - the default ARMS logo will show on the login screen.")
+
+    def _on_big_text(self, art: str | None) -> None:
+        if not art:
+            return
+        editor = self.query_one("#banner_text", TextArea)
+        # An edit, unlike setting .text, can be undone with Ctrl+Z.
+        editor.replace(art, (0, 0), editor.document.end)
+        editor.move_cursor((0, 0))
+        # Scrolls it into view, with the message, on a small terminal.
+        self.query_one("#save", Button).focus()
+        self.query_one("#status", Label).update("Not saved yet - change it if you like, then press Save.")
 
     def action_go_back(self) -> None:
         self.app.pop_screen()

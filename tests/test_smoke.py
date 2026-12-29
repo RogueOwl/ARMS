@@ -4204,6 +4204,125 @@ def test_publication_text(monkeypatch, tmp_path):
         pages("changed")
 
 
+def _fake_figlet(folder: Path, monkeypatch):
+    """A stand-in that "draws" the font's name, the width and the text."""
+    (folder / "fonts").mkdir(parents=True)
+    for name in ("banner.flf", "standard.flf", "Zeta.flf", "utf8.flc"):
+        (folder / "fonts" / name).touch()
+    (folder / "figlet").write_text(
+        f'#!/bin/sh\nif [ "$1" = -I2 ]; then echo "{folder}/fonts"; exit; fi\n'
+        '[ "$1 $2 $4" = "-c -w -f" ] || exit 99\n'
+        'text=$(cat)\ncase $text in FAIL) echo "bad [font]" >&2; exit 1;; NONE) echo "   "; exit;; esac\n'
+        'printf "      \\n    [%s] %s  \\n      %s\\n   \\n" "$5" "$3" "$text"\n'
+    )
+    (folder / "figlet").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_big_text_banner(monkeypatch, tmp_path):
+    """Make a banner with figlet, on an 80x24 terminal."""
+    _fake_figlet(tmp_path / "bin", monkeypatch)
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def settle():
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            def shown(name):
+                return str(app.screen.query_one(name, Static).content)
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            await pilot.click("#branding")
+            await settle()
+            editor = app.screen.query_one("#banner_text", TextArea)
+            editor.text = "OLD"
+            await pilot.press("alt+t")
+            await settle()
+            for button in ("#use", "#cancel"):
+                assert app.screen.region.contains_region(app.screen.query_one(button).region)
+
+            await pilot.press("alt+u")
+            await settle()
+            assert "Type some text" in shown("#figlet_status")
+            # The preview follows both the text and the font, from the text box.
+            await pilot.press("A", "space", "1")
+            await settle()
+            assert shown("#figlet_preview") == "[standard] 76\n  A 1"
+            assert shown("#figlet_status") == "13 columns wide, 2 lines high."
+            await pilot.press("pagedown")
+            await settle()
+            assert shown("#figlet_preview") == "[Zeta] 76\n  A 1"
+            await pilot.press("pageup", "pageup")
+            await settle()
+            assert shown("#figlet_preview") == "[banner] 76\n  A 1"
+
+            # Enter starts a new line, and Up goes back to the one before.
+            await pilot.press("enter", "C", "O", "up", "end", "2")
+            await settle()
+            assert shown("#figlet_preview") == "    [banner] 76\n      A 12\nCO"
+
+            for text, message in (("FAIL", "figlet failed: bad [font]"), ("NONE", "doesn't have these")):
+                app.screen.query_one("#figlet_text", TextArea).text = text
+                await settle()
+                assert message in shown("#figlet_status") and not shown("#figlet_preview")
+                await pilot.press("alt+u")
+                await settle()
+                assert message in shown("#figlet_status")
+
+            # Used right after typing, before the preview has caught up.
+            app.screen.query_one("#figlet_text", TextArea).text = "B CO"
+            await pilot.press("alt+u")
+            await settle()
+            assert editor.text == "[banner] 76\n  B CO"
+            assert not _branding.get_banner_path().exists(), "only Save may change the banner"
+            for name in ("#save", "#status"):
+                assert app.screen.query_one(".panel").region.contains_region(app.screen.query_one(name).region)
+            editor.focus()
+            await pilot.press("ctrl+z")
+            assert editor.text == "OLD"
+            await pilot.press("ctrl+y", "alt+s")
+            await pilot.pause()
+            assert _branding.get_banner() == "[banner] 76\n  B CO"
+
+            await pilot.press("alt+t")
+            await settle()
+            await pilot.press("X", "escape")
+            await settle()
+            assert editor.text == "[banner] 76\n  B CO"
+
+            monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
+            await pilot.press("alt+t")
+            await settle()
+            assert "install the figlet package" in shown("#figlet_status")
+            await pilot.press("X", "pagedown", "alt+u", "alt+c")
+            await settle()
+            assert app.screen.query("#banner_text")
+
+    with _redirected_banner_path():
+        asyncio.run(run())
+
+
+def test_big_text_with_the_real_figlet():
+    import shutil
+
+    if not shutil.which("figlet"):
+        pytest.skip("figlet isn't installed")
+    assert _branding.DEFAULT_FONT in _branding.figlet_fonts()
+    art = _branding.draw_text("-A CO \u00c9", "standard", 76)
+    lines = art.split("\n")
+    assert 5 <= len(lines) <= 6 and any(not line.startswith(" ") for line in lines)
+    two = _branding.draw_text("B CO\n1-23 IN", "standard", 76).split("\n")
+    assert len(two) > 10 and max(map(len, two)) < 40
+    # Too long for one line: it wraps instead of getting wider.
+    lines = _branding.draw_text("Headquarters and Headquarters Company", "standard", 76).split("\n")
+    assert len(lines) > 10 and max(map(len, lines)) <= 76
+
+
 def test_publication_text_from_a_real_pdf(tmp_path):
     import shutil
 

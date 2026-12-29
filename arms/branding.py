@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
+import subprocess
+import textwrap
 from pathlib import Path
 
 from arms import storage
@@ -17,6 +20,13 @@ DEFAULT_BANNER = """\
 Arms Room Management System"""
 
 DEFAULT_BANNER_PATH = storage.DATA_DIR / "banner.txt"
+
+DEFAULT_FONT = "standard"
+_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+
+
+class FigletError(Exception):
+    """The message is fit to show to the user."""
 
 
 def get_banner_path() -> Path:
@@ -55,3 +65,49 @@ def set_custom_banner(text: str) -> None:
 
 def clear_custom_banner() -> None:
     get_banner_path().unlink(missing_ok=True)
+
+
+def figlet_fonts() -> list[str]:
+    """The fonts that came with figlet. Blocks, like draw_text()."""
+    folder = Path(_figlet("-I2").strip())
+    try:
+        fonts = {path.stem for path in folder.iterdir() if path.suffix == ".flf"}
+    except OSError as exc:
+        raise FigletError(f"Could not read figlet's fonts in {folder}: {exc.strerror}") from None
+    if not fonts:
+        raise FigletError(f"figlet has no fonts in {folder}.")
+    return sorted(fonts, key=str.lower)
+
+
+def draw_text(text: str, font: str, width: int) -> str:
+    """The text in big letters. What doesn't fit the width goes on more lines,
+    each centered. '' if the font has none of its characters."""
+    # Through standard input, so that text starting with "-" isn't an option.
+    art = _CONTROL.sub("", _figlet("-c", "-w", str(width), "-f", font, text=text))
+    lines = [line.rstrip() for line in art.split("\n")]
+    # The banner is centered as a whole, so only keep how lines differ.
+    return textwrap.dedent("\n".join(lines)).strip("\n")
+
+
+def _figlet(*args: str, text: str = "") -> str:
+    try:
+        result = subprocess.run(
+            ["figlet", *args],
+            input=text.encode("latin-1", "replace"),  # what figlet reads by default
+            capture_output=True,
+            timeout=10,
+            start_new_session=True,  # nothing may write over the screen
+        )
+    except FileNotFoundError:
+        raise FigletError("Big text needs the 'figlet' command: install the figlet package.") from None
+    except subprocess.TimeoutExpired:
+        raise FigletError("figlet took too long.") from None
+    except OSError as exc:
+        raise FigletError(f"Could not run figlet: {exc.strerror or exc}") from None
+    if result.returncode != 0:
+        reason = _CONTROL.sub("", result.stderr.decode("utf-8", "replace")).strip().split("\n")[0]
+        raise FigletError(f"figlet failed: {reason or result.returncode}")
+    try:
+        return result.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return result.stdout.decode("latin-1")

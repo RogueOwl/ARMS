@@ -27,6 +27,7 @@ Requires:       python3
 Requires(post): shadow-utils
 Recommends:     cups-client
 Recommends:     poppler-utils
+Recommends:     figlet
 
 %description
 ARMS (Arms Room Management System) is a terminal UI for tracking arms room

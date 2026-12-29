@@ -9,6 +9,7 @@ license=('MIT')
 depends=('python' 'python-textual')
 optdepends=('cups: print the MAL directly to a printer'
             'poppler: read and search publications'
+            'figlet: make a login banner from text'
             'sudo: set up a dedicated ARMS system with arms-dedicated')
 install=arms-tui.install
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')

@@ -227,6 +227,11 @@ defaults to an ARMS logo. For unit-specific branding, either:
   unit's text/ASCII art, Save, and it's live on the login screen
   immediately (next logout/login, or next launch). Reset clears it back
   to the default ARMS logo.
+  - **Big Text...** makes the banner from text you type, in big letters.
+    Enter starts a new line. Page Up and Page Down go through the fonts, with a
+    preview that follows along. **Use
+    This** puts the result in the editor, where you can still change it before
+    you Save. It needs the `figlet` command, from the package of that name.
 - Or drop your own banner text (any plain text, including your own
   ASCII art) directly at `/opt/arms/banner.txt`, or point
   `ARMS_BANNER_PATH` at a different file. If the file doesn't exist, the
