@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from rich.markup import escape
 from textual.app import ComposeResult
@@ -32,7 +33,7 @@ class BigTextModal(ModalScreen[str]):
 
     def __init__(self) -> None:
         super().__init__()
-        self._fonts: list[str] = []
+        self._fonts: list[Path] = []
 
     def compose(self) -> ComposeResult:
         with Vertical(id="big_text"):
@@ -53,14 +54,16 @@ class BigTextModal(ModalScreen[str]):
 
     async def _load_fonts(self) -> None:
         try:
-            self._fonts = await asyncio.to_thread(branding.figlet_fonts)
+            found = await asyncio.to_thread(branding.figlet_fonts)
         except branding.FigletError as exc:
             self._status(str(exc))
             return
+        names = list(found)
+        self._fonts = list(found.values())
         fonts = self.query_one("#figlet_fonts", OptionList)
-        fonts.add_options([escape(font) for font in self._fonts])
+        fonts.add_options([escape(name) for name in names])
         default = branding.DEFAULT_FONT
-        fonts.highlighted = self._fonts.index(default) if default in self._fonts else 0
+        fonts.highlighted = names.index(default) if default in names else 0
 
     def _status(self, message: str) -> None:
         self.query_one("#figlet_status", Static).update(message)

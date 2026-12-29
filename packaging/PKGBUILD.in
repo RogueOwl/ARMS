@@ -10,6 +10,8 @@ depends=('python')
 optdepends=('cups: print the MAL directly to a printer'
             'poppler: read and search publications'
             'figlet: make a login banner from text'
+            'figlet-fonts: more fonts for the login banner (AUR)'
+            'figlet-fonts-extra: even more fonts for the login banner (AUR)'
             'sudo: set up a dedicated ARMS system with arms-dedicated')
 install=arms-tui.install
 options=('!debug' '!strip')

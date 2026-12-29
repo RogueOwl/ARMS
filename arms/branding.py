@@ -22,6 +22,8 @@ Arms Room Management System"""
 DEFAULT_BANNER_PATH = storage.DATA_DIR / "banner.txt"
 
 DEFAULT_FONT = "standard"
+# Fedora has no package with more fonts for figlet itself, but this one has some.
+PYFIGLET_FONTS = "usr/lib/python3*/site-packages/pyfiglet/fonts"
 _CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
 
@@ -67,23 +69,30 @@ def clear_custom_banner() -> None:
     get_banner_path().unlink(missing_ok=True)
 
 
-def figlet_fonts() -> list[str]:
-    """The fonts that came with figlet. Blocks, like draw_text()."""
+def figlet_fonts() -> dict[str, Path]:
+    """The installed fonts, by name. Blocks, like draw_text()."""
     folder = Path(_figlet("-I2").strip())
     try:
-        fonts = {path.stem for path in folder.iterdir() if path.suffix == ".flf"}
+        files = sorted(folder.iterdir())
     except OSError as exc:
         raise FigletError(f"Could not read figlet's fonts in {folder}: {exc.strerror}") from None
+    for extra in sorted(Path("/").glob(PYFIGLET_FONTS)):
+        files += sorted(extra.glob("*"))
+    fonts: dict[str, Path] = {}
+    for path in files:
+        # .tlf is TOIlet's format, which figlet reads too.
+        if path.suffix.lower() in (".flf", ".tlf"):
+            fonts.setdefault(path.stem, path)  # figlet's own come first
     if not fonts:
         raise FigletError(f"figlet has no fonts in {folder}.")
-    return sorted(fonts, key=str.lower)
+    return dict(sorted(fonts.items(), key=lambda font: font[0].lower()))
 
 
-def draw_text(text: str, font: str, width: int) -> str:
+def draw_text(text: str, font: Path, width: int) -> str:
     """The text in big letters. What doesn't fit the width goes on more lines,
     each centered. '' if the font has none of its characters."""
     # Through standard input, so that text starting with "-" isn't an option.
-    art = _CONTROL.sub("", _figlet("-c", "-w", str(width), "-f", font, text=text))
+    art = _CONTROL.sub("", _figlet("-c", "-w", str(width), "-f", str(font), text=text))
     lines = [line.rstrip() for line in art.split("\n")]
     # The banner is centered as a whole, so only keep how lines differ.
     return textwrap.dedent("\n".join(lines)).strip("\n")

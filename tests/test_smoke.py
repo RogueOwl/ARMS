@@ -4206,14 +4206,15 @@ def test_publication_text(monkeypatch, tmp_path):
 
 def _fake_figlet(folder: Path, monkeypatch):
     """A stand-in that "draws" the font's name, the width and the text."""
-    (folder / "fonts").mkdir(parents=True)
-    for name in ("banner.flf", "standard.flf", "Zeta.flf", "utf8.flc"):
-        (folder / "fonts" / name).touch()
+    for name in ("fonts/banner.flf", "fonts/standard.flf", "fonts/utf8.flc", "more/Zeta.tlf", "more/banner.flf"):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).touch()
+    monkeypatch.setattr(_branding, "PYFIGLET_FONTS", str(folder / "more").lstrip("/"))
     (folder / "figlet").write_text(
         f'#!/bin/sh\nif [ "$1" = -I2 ]; then echo "{folder}/fonts"; exit; fi\n'
         '[ "$1 $2 $4" = "-c -w -f" ] || exit 99\n'
         'text=$(cat)\ncase $text in FAIL) echo "bad [font]" >&2; exit 1;; NONE) echo "   "; exit;; esac\n'
-        'printf "      \\n    [%s] %s  \\n      %s\\n   \\n" "$5" "$3" "$text"\n'
+        'printf "      \\n    [%s] %s  \\n      %s\\n   \\n" "$(basename "$5")" "$3" "$text"\n'
     )
     (folder / "figlet").chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
@@ -4222,6 +4223,11 @@ def _fake_figlet(folder: Path, monkeypatch):
 def test_big_text_banner(monkeypatch, tmp_path):
     """Make a banner with figlet, on an 80x24 terminal."""
     _fake_figlet(tmp_path / "bin", monkeypatch)
+    assert list(_branding.figlet_fonts().items()) == [
+        ("banner", tmp_path / "bin/fonts/banner.flf"),  # figlet's own, not the other one
+        ("standard", tmp_path / "bin/fonts/standard.flf"),
+        ("Zeta", tmp_path / "bin/more/Zeta.tlf"),
+    ]
 
     async def run():
         app = ArmsApp(db_path=tmp_path / "arms_test.db")
@@ -4252,19 +4258,19 @@ def test_big_text_banner(monkeypatch, tmp_path):
             # The preview follows both the text and the font, from the text box.
             await pilot.press("A", "space", "1")
             await settle()
-            assert shown("#figlet_preview") == "[standard] 76\n  A 1"
-            assert shown("#figlet_status") == "13 columns wide, 2 lines high."
+            assert shown("#figlet_preview") == "[standard.flf] 76\n  A 1"
+            assert shown("#figlet_status") == "17 columns wide, 2 lines high."
             await pilot.press("pagedown")
             await settle()
-            assert shown("#figlet_preview") == "[Zeta] 76\n  A 1"
+            assert shown("#figlet_preview") == "[Zeta.tlf] 76\n  A 1"
             await pilot.press("pageup", "pageup")
             await settle()
-            assert shown("#figlet_preview") == "[banner] 76\n  A 1"
+            assert shown("#figlet_preview") == "[banner.flf] 76\n  A 1"
 
             # Enter starts a new line, and Up goes back to the one before.
             await pilot.press("enter", "C", "O", "up", "end", "2")
             await settle()
-            assert shown("#figlet_preview") == "    [banner] 76\n      A 12\nCO"
+            assert shown("#figlet_preview") == "    [banner.flf] 76\n      A 12\nCO"
 
             for text, message in (("FAIL", "figlet failed: bad [font]"), ("NONE", "doesn't have these")):
                 app.screen.query_one("#figlet_text", TextArea).text = text
@@ -4278,7 +4284,7 @@ def test_big_text_banner(monkeypatch, tmp_path):
             app.screen.query_one("#figlet_text", TextArea).text = "B CO"
             await pilot.press("alt+u")
             await settle()
-            assert editor.text == "[banner] 76\n  B CO"
+            assert editor.text == "[banner.flf] 76\n  B CO"
             assert not _branding.get_banner_path().exists(), "only Save may change the banner"
             for name in ("#save", "#status"):
                 assert app.screen.query_one(".panel").region.contains_region(app.screen.query_one(name).region)
@@ -4287,13 +4293,13 @@ def test_big_text_banner(monkeypatch, tmp_path):
             assert editor.text == "OLD"
             await pilot.press("ctrl+y", "alt+s")
             await pilot.pause()
-            assert _branding.get_banner() == "[banner] 76\n  B CO"
+            assert _branding.get_banner() == "[banner.flf] 76\n  B CO"
 
             await pilot.press("alt+t")
             await settle()
             await pilot.press("X", "escape")
             await settle()
-            assert editor.text == "[banner] 76\n  B CO"
+            assert editor.text == "[banner.flf] 76\n  B CO"
 
             monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
             await pilot.press("alt+t")
@@ -4312,14 +4318,14 @@ def test_big_text_with_the_real_figlet():
 
     if not shutil.which("figlet"):
         pytest.skip("figlet isn't installed")
-    assert _branding.DEFAULT_FONT in _branding.figlet_fonts()
-    art = _branding.draw_text("-A CO \u00c9", "standard", 76)
+    standard = _branding.figlet_fonts()[_branding.DEFAULT_FONT]
+    art = _branding.draw_text("-A CO \u00c9", standard, 76)
     lines = art.split("\n")
     assert 5 <= len(lines) <= 6 and any(not line.startswith(" ") for line in lines)
-    two = _branding.draw_text("B CO\n1-23 IN", "standard", 76).split("\n")
+    two = _branding.draw_text("B CO\n1-23 IN", standard, 76).split("\n")
     assert len(two) > 10 and max(map(len, two)) < 40
     # Too long for one line: it wraps instead of getting wider.
-    lines = _branding.draw_text("Headquarters and Headquarters Company", "standard", 76).split("\n")
+    lines = _branding.draw_text("Headquarters and Headquarters Company", standard, 76).split("\n")
     assert len(lines) > 10 and max(map(len, lines)) <= 76
 
 

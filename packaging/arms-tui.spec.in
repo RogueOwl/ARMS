@@ -28,6 +28,8 @@ Requires(post): shadow-utils
 Recommends:     cups-client
 Recommends:     poppler-utils
 Recommends:     figlet
+# Only for its fonts, which the Branding screen offers too.
+Recommends:     python3-pyfiglet
 
 %description
 ARMS (Arms Room Management System) is a terminal UI for tracking arms room

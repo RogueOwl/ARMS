@@ -232,6 +232,8 @@ defaults to an ARMS logo. For unit-specific branding, either:
     preview that follows along. **Use
     This** puts the result in the editor, where you can still change it before
     you Save. It needs the `figlet` command, from the package of that name.
+    For more fonts, install `toilet-fonts` on Debian, `python3-pyfiglet` on
+    Fedora, or `figlet-fonts` and `figlet-fonts-extra` from the AUR on Arch.
 - Or drop your own banner text (any plain text, including your own
   ASCII art) directly at `/opt/arms/banner.txt`, or point
   `ARMS_BANNER_PATH` at a different file. If the file doesn't exist, the
