@@ -215,6 +215,9 @@ class WeaponsScreen(Screen):
                     f"Can't delete {weapon['serial_number']} - it has sign-out or maintenance history."
                 )
                 return
+            if db.weapon_has_cards(self.app.conn, weapon["id"]):
+                error.update(f"Can't delete {weapon['serial_number']} - turn in its weapons cards first.")
+                return
             error.update("")
             self.app.push_screen(
                 ConfirmDeleteModal(f"Delete weapon {weapon['serial_number']}? This cannot be undone."),
@@ -232,6 +235,8 @@ class WeaponsScreen(Screen):
             # Again, as ARMS on another account may have signed it out meanwhile.
             if db.weapon_has_history(self.app.conn, weapon_id):
                 self.query_one("#error", Label).update("Not deleted - it has history by now.")
+            elif db.weapon_has_cards(self.app.conn, weapon_id):
+                self.query_one("#error", Label).update("Not deleted - a weapons card is out for it by now.")
             else:
                 db.delete_weapon(self.app.conn, weapon_id)
             self._reload()

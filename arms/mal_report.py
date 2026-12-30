@@ -17,12 +17,11 @@ _HEADING_SIZE = 11
 _LEADING = 12
 _PAD = 4
 _COLUMNS = (
-    ("Stock #", 60),
-    ("Serial", 95),
-    ("Optic", 90),
-    ("Optic Serial", 90),
-    ("Assigned To", 125),
-    ("Card Issued", 80),
+    ("Stock #", 70),
+    ("Serial", 110),
+    ("Optic", 110),
+    ("Optic Serial", 100),
+    ("Assigned To", 150),
 )
 
 
@@ -30,25 +29,6 @@ def natural_key(text: str) -> list:
     """Sort key that compares digit runs as numbers, so 2 comes before 10
     even when stock numbers aren't zero-padded."""
     return [int(p) if i % 2 else p for i, p in enumerate(re.split(r"(\d+)", text.casefold()))]
-
-
-def card_holder(weapon) -> str:
-    """Who has this weapon's card, from a list_weapons_with_mal() row."""
-    if not weapon["card_personnel_id"]:
-        return ""
-    return format_personnel_display(
-        weapon["card_name"], weapon["card_rank"] or "", weapon["card_section"] or ""
-    )
-
-
-def card_issued(weapon) -> str:
-    """When the weapon's card was issued, or "" if it isn't out. Also names who
-    has it, if that isn't who the weapon is assigned to now."""
-    if not weapon["card_personnel_id"]:
-        return ""
-    if weapon["card_personnel_id"] == weapon["assigned_personnel_id"]:
-        return weapon["card_issued_at"]
-    return f"{weapon['card_issued_at']} to {card_holder(weapon)}"
 
 
 def mal_groups(conn) -> list[tuple[str, list[dict]]]:
@@ -74,7 +54,6 @@ def mal_groups(conn) -> list[tuple[str, list[dict]]]:
                 )
                 if w["assigned_personnel_id"]
                 else "",
-                "card_issued": card_issued(w),
             }
         )
     for _, rows in groups.values():
@@ -100,7 +79,6 @@ def _cell_lines(row: dict) -> list[list[str]]:
         types,
         serials,
         wrap(row["assigned_to"], _SIZE, widths[4]),
-        wrap(row["card_issued"], _SIZE, widths[5]),
     ]
 
 

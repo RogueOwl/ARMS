@@ -937,7 +937,7 @@ async def _run_mal_assignment_auto_fills_sign_out():
             app.screen.query_one("#personnel", Select).value = personnel["id"]
             await pilot.click("#assign")
             await pilot.pause()
-            assert str(mal_table.get_cell_at((0, 3))) == "Rivera", \
+            assert str(mal_table.get_cell_at((0, 2))) == "Rivera", \
                 "MAL table should show the newly assigned person"
             await pilot.click("#back")
             await pilot.pause()
@@ -1921,7 +1921,7 @@ async def _run_print_mal(cups: Path):
 
 
 def test_card_log(tmp_path):
-    """Print blank weapons card logs from the MAL, on an 80x24 terminal."""
+    """Print blank weapons card logs from the Personnel screen, on an 80x24 terminal."""
     from arms import card_log
 
     cups = tmp_path / "cups"
@@ -1932,7 +1932,7 @@ def test_card_log(tmp_path):
         async with app.run_test(size=(80, 24)) as pilot:
             app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
             await pilot.pause()
-            await _press(app, pilot, "mal")
+            await _press(app, pilot, "personnel")
             screen = app.screen
             await _press(app, pilot, "card_log")
             await app.workers.wait_for_complete()
@@ -1960,125 +1960,250 @@ def test_card_log(tmp_path):
         asyncio.run(run())
 
 
-def test_weapons_cards_on_mal():
+def test_moves_cards_recorded_on_weapons(tmp_path):
+    """1.10.0 kept the one card a weapon could have out on the weapon."""
+    path = tmp_path / "arms_test.db"
+    old = _db.connect(path)
+    jones, smith = _db.create_personnel(old, "Jones"), _db.create_personnel(old, "Smith")
+    ids = [_db.create_weapon(old, f"R{n}", f"SN-{n}", "M4") for n in range(3)]
+    old.execute("DROP TABLE weapon_cards")
+    old.execute("ALTER TABLE weapons ADD COLUMN card_personnel_id INTEGER REFERENCES personnel(id)")
+    old.execute("ALTER TABLE weapons ADD COLUMN card_issued_at TEXT")
+    for weapon, person in ((ids[0], jones), (ids[2], smith)):
+        old.execute(
+            "UPDATE weapons SET card_personnel_id = ?, card_issued_at = '2026-12-01' WHERE id = ?", (person, weapon)
+        )
+    old.commit()
+    old.close()
+
+    for _ in range(2):  # the second time, there's nothing left to move
+        conn = _db.connect(path)
+        cards = [tuple(c)[:3] for c in _db.list_weapon_cards(conn)]
+        assert cards == [(ids[0], jones, "2026-12-01"), (ids[2], smith, "2026-12-01")]
+        conn.close()
+    conn = _db.connect(path)
+    _db.turn_in_weapon_card(conn, ids[0], jones)
+    conn.close()
+    conn = _db.connect(path)
+    assert [c["personnel_id"] for c in _db.list_weapon_cards(conn)] == [smith], "must not come back"
+    _db.merge_personnel(conn, smith, jones)  # the old column would block this
+    assert [c["personnel_id"] for c in _db.list_weapon_cards(conn)] == [jones]
+    conn.close()
+
+
+def test_issue_weapons_cards():
     with _redirected_banner_path():
-        asyncio.run(_run_weapons_cards_on_mal())
+        asyncio.run(_run_issue_weapons_cards())
 
 
-async def _run_weapons_cards_on_mal():
-    """Issue and turn in weapons cards on the MAL, on an 80x24 terminal. A card
-    stays recorded with whoever has it when the assignment changes."""
+async def _run_issue_weapons_cards():
+    """Issue and turn in weapons cards on the Personnel screen, on an 80x24
+    terminal. Several people can have one for the same weapon."""
     from arms.mal_report import build_mal_pdf
 
     with tempfile.TemporaryDirectory() as tmp:
-        db_path = Path(tmp) / "arms_test.db"
-        # A database from before cards were tracked.
-        old = _db.connect(db_path)
-        jones = _db.create_personnel(old, "Jones", "PFC", "")
-        smith = _db.create_personnel(old, "Smith", "SGT", "HQ")
-        ids = [_db.create_weapon(old, f"R{n}", f"SN-{n}", "M4") for n in range(1, 5)]
-        for weapon in ids[:3]:
-            _db.assign_personnel(old, weapon, jones)
-        old.execute("ALTER TABLE weapons DROP COLUMN card_personnel_id")
-        old.execute("ALTER TABLE weapons DROP COLUMN card_issued_at")
-        old.commit()
-        old.close()
-
-        app = ArmsApp(db_path=db_path)
+        app = ArmsApp(db_path=Path(tmp) / "arms_test.db")
         conn = app.conn
+        jones = _db.create_personnel(conn, "Jones", "PFC", "")
+        smith = _db.create_personnel(conn, "Smith", "SGT", "HQ")
+        r1, r2, r3, r4 = ids = [_db.create_weapon(conn, f"R{n}", f"SN-{n}", "M4 Carbine") for n in range(1, 5)]
+        _db.assign_personnel(conn, r2, jones)
+        _db.assign_personnel(conn, r3, smith)
 
         def cards():
-            rows = [_db.get_weapon(conn, w) for w in ids]
-            return [(w["card_personnel_id"], w["card_issued_at"]) for w in rows]
+            return {(c["weapon_id"], c["personnel_id"]): c["issued_at"] for c in _db.list_weapon_cards(conn)}
 
-        none = (None, None)
-        assert cards() == [none] * 4
         async with app.run_test(size=(80, 24), notifications=True) as pilot:
             app.login(_db.get_user_by_username(conn, _add_user(conn)))
             await pilot.pause()
-            await _press(app, pilot, "mal")
+            await _press(app, pilot, "personnel")
             screen = app.screen
-            table = screen.query_one("#mal_table", DataTable)
+            table = screen.query_one("#personnel_table", DataTable)
 
-            def column():
-                return [str(table.get_row_at(i)[4]) for i in range(table.row_count)]
+            def select(person):
+                table.move_cursor(row=table.get_row_index(str(person)))
+
+            def held(person):
+                return table.get_row(str(person))[4]
 
             def toasts():
                 return " ".join(n.message for n in app._notifications)
 
-            assert column() == ["Not issued", "Not issued", "Not issued", ""]
-            # In view without scrolling sideways.
-            columns = table.ordered_columns[:5]
-            assert sum(c.get_render_width(table) for c in columns) <= table.size.width
+            def error():
+                return str(app.screen.query_one("#error", Label).render())
 
-            # A batch, back-dated. R4 isn't assigned, so it's left out.
-            await pilot.press("ctrl+a")
-            await pilot.pause()
-            assert str(screen.query_one("#issue_card", Button).label) == "Issue Card (4)"
-            assert screen.query_one("#assign", Button).disabled
-            assert screen.query_one("#unassign", Button).disabled
+            def all_on_screen():
+                for button in app.screen.query(Button):
+                    assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+
             for button in screen.query(Button):
                 assert button.region.right <= 76, f"{button.id} runs off the panel"
+
+            # The assigned weapon is filled in. The date can be back-dated.
+            select(smith)
             await _press(app, pilot, "issue_card")
-            for button in app.screen.query(Button):
-                assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
-            assert "already out: 1." in str(app.screen.query_one("#issue_text", Static).render())
+            all_on_screen()
+            weapon = app.screen.query_one("#card_weapon", Select)
+            assert weapon.value == r3 and error() == ""
             app.screen.query_one("#issued_at", Input).value = "yesterday"
             await _press(app, pilot, "issue")
-            assert app.screen is not screen and cards() == [none] * 4
+            assert "YYYY-MM-DD" in error() and cards() == {}
             app.screen.query_one("#issued_at", Input).value = "2026-12-01"
             await _press(app, pilot, "issue")
-            issued = (jones, "2026-12-01")
-            assert app.screen is screen and cards() == [issued] * 3 + [none]
-            assert column() == ["2026-12-01"] * 3 + [""]
-            assert not table.checked and not screen.query_one("#assign", Button).disabled
+            assert app.screen is screen and cards() == {(r3, smith): "2026-12-01"}
+            assert held(smith) == "R3" and held(jones) == ""
+            assert "Card for R3 / SN-3 issued to SGT Smith (HQ)." in toasts()
+            assert table.get_row_at(table.cursor_row)[1] == "Smith", "the cursor stays"
 
-            # Neither a card that's out nor an unassigned weapon can be issued.
-            for row, message in ((1, "PFC Jones already has"), (3, "Assign the weapon")):
-                table.move_cursor(row=row)
-                await _press(app, pilot, "issue_card")
-                assert app.screen is screen and message in toasts()
-
-            # Reassigned: Jones still has the card, until it's turned in.
-            table.move_cursor(row=1)
-            await _press(app, pilot, "assign")
-            app.screen.query_one("#personnel", Select).value = smith
-            await _press(app, pilot, "assign")
-            assert "PFC Jones still has the weapons card for R2 / SN-2" in toasts()
-            assert cards()[1] == issued and column()[1] == "2026-12-01 to PFC Jones"
-            assert table.cursor_row == 1
-            pdf = build_mal_pdf(conn)
-            assert b"(Card Issued)" in pdf and b"(2026-12-01 to)" in pdf
-            await _press(app, pilot, "turn_in_card")
-            await _press(app, pilot, "cancel")
-            assert cards()[1] == issued
-            await _press(app, pilot, "turn_in_card")
-            await _press(app, pilot, "confirm")
-            assert cards() == [issued, none, issued, none] and column()[1] == "Not issued"
+            # They have that one, so nothing is filled in, or offered twice.
             await _press(app, pilot, "issue_card")
+            all_on_screen()
+            weapon = app.screen.query_one("#card_weapon", Select)
+            assert weapon.is_blank() and r3 not in [v for _, v in weapon._options]
             await _press(app, pilot, "issue")
-            assert cards()[1] == (smith, _db.now_str())
+            assert error() == "Select a weapon."
 
-            # Changed by another account since: nothing is overwritten.
+            # Assigned to someone else: a warning, that can be backed out of.
+            weapon.value = r2
+            await pilot.pause()
+            assert error() == "Assigned to PFC Jones."
+            dialog = app.screen
+            await _press(app, pilot, "issue")
+            assert app.screen is not dialog and len(cards()) == 1
+            all_on_screen()
+            await _press(app, pilot, "cancel")
+            assert app.screen is dialog and len(cards()) == 1
+            await _press(app, pilot, "issue")
+            await _press(app, pilot, "confirm")
+            assert app.screen is screen and cards()[(r2, smith)] == _db.now_str()
+            assert held(smith) == "R2, R3"
+
+            # An unassigned weapon needs no warning, however many cards are out.
+            for person in (jones, smith):
+                select(person)
+                await _press(app, pilot, "issue_card")
+                app.screen.query_one("#card_weapon", Select).value = r4
+                await pilot.pause()
+                assert error() == ""
+                await _press(app, pilot, "issue")
+                assert app.screen is screen
+            assert {(r4, jones), (r4, smith)} <= set(cards())
+
+            # Assigned after the dialog was opened: still a warning.
+            select(jones)
+            await _press(app, pilot, "issue_card")
+            assert app.screen.query_one("#card_weapon", Select).value == r2
+            app.screen.query_one("#card_weapon", Select).value = r1
+            await pilot.pause()
+            _db.assign_personnel(conn, r1, smith)
+            dialog = app.screen
+            await _press(app, pilot, "issue")
+            assert app.screen is not dialog
+            await _press(app, pilot, "cancel")
+            await _press(app, pilot, "cancel")
+            _db.unassign_personnel(conn, r1)
+            assert app.screen is screen and (r1, jones) not in cards()
+
+            # The filter finds who has a card for a weapon.
+            screen.query("FilterInput").first(Input).value = "sn-3"
+            await pilot.pause()
+            assert [key.value for key in table.rows] == [str(smith)]
+            screen.query("FilterInput").first(Input).value = ""
+            await pilot.pause()
+
+            # The MAL shows them all, but not when printed.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "mal")
+            mal = app.screen.query_one("#mal_table", DataTable)
+            today = _db.now_str()
+            assert [mal.get_row(str(w))[3] for w in ids] == [
+                "",
+                f"Not issued; {today} to SGT Smith (HQ)",
+                "2026-12-01",
+                f"{today} to PFC Jones; {today} to SGT Smith (HQ)",
+            ]
+            for button in app.screen.query(Button):
+                assert button.region.right <= 76, f"{button.id} runs off the panel"
+            pdf = build_mal_pdf(conn)
+            assert b"(Assigned To)" in pdf and b"Card" not in pdf and b"2026-12-01" not in pdf
+
+            # Reassigned: the card stays with whoever has it.
+            mal.move_cursor(row=mal.get_row_index(str(r3)))
+            await _press(app, pilot, "assign")
+            app.screen.query_one("#personnel", Select).value = jones
+            await _press(app, pilot, "assign")
+            assert "SGT Smith (HQ) still has a weapons card for R3 / SN-3." in toasts()
+            assert mal.get_row(str(r3))[3] == "Not issued; 2026-12-01 to SGT Smith (HQ)"
+            assert mal.cursor_row == 2
+
+            # A weapon can't be deleted while a card is out for it.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "weapons")
+            weapons = app.screen.query_one("#weapons_table", DataTable)
+            weapons.move_cursor(row=weapons.get_row_index(str(r4)))
+            await _press(app, pilot, "delete")
+            assert "turn in its weapons cards first" in error()
+
+            # Turn in: just the highlighted one, or several.
+            await _press(app, pilot, "back")
+            await _press(app, pilot, "personnel")
+            screen = app.screen
+            table = screen.query_one("#personnel_table", DataTable)
+            select(smith)
+            await _press(app, pilot, "turn_in_card")
+            all_on_screen()
+            assert [app.screen.query_one("#cards_table", DataTable).get_row(str(w))[3] for w in (r2, r3, r4)] == [
+                today, "2026-12-01", today
+            ]  # fmt: skip
+            await _press(app, pilot, "cancel")
+            assert len(cards()) == 4
+            await _press(app, pilot, "turn_in_card")
+            await _press(app, pilot, "turn_in")
+            assert set(cards()) == {(r3, smith), (r4, smith), (r4, jones)}
+            await _press(app, pilot, "turn_in_card")
+            await pilot.press("ctrl+a")
+            await pilot.pause()
+            assert str(app.screen.query_one("#turn_in", Button).label) == "Turn In (2)"
+            await _press(app, pilot, "turn_in")
+            assert set(cards()) == {(r4, jones)} and "Turned in: R3 / SN-3, R4 / SN-4." in toasts()
+            await _press(app, pilot, "turn_in_card")
+            assert app.screen is screen and "SGT Smith (HQ) has no weapons card." in toasts()
+
+            # Changed by another account since.
             for change in (
-                lambda: _db.issue_weapon_card(conn, ids[0], jones, "2026-12-02"),
-                lambda: _db.issue_weapon_card(conn, ids[3], jones, "2026-12-02"),
-                lambda: _db.turn_in_weapon_card(conn, ids[0], smith),
+                lambda: _db.issue_weapon_card(conn, r4, jones, "2026-12-02"),
+                lambda: _db.issue_weapon_card(conn, 999, jones, "2026-12-02"),
+                lambda: _db.turn_in_weapon_card(conn, r4, smith),
             ):
                 with pytest.raises(_db.OutdatedError):
                     change()
 
-            # Deactivating keeps the cards on record, and merging moves them.
-            await _press(app, pilot, "back")
-            await _press(app, pilot, "personnel")
-            people = app.screen.query_one("#personnel_table", DataTable)
-            people.move_cursor(row=people.get_row_index(str(jones)))
+            # Nobody is deactivated, or taken off the MAL, while they have a card.
+            select(jones)
             await _press(app, pilot, "toggle")
-            assert "Still has 2 weapons cards to turn in." in toasts()
-            assert _db.get_weapon(conn, ids[0])["assigned_personnel_id"] is None
-            assert cards()[0] == issued
+            assert "PFC Jones still has 1 weapons card. Turn in" in toasts()
+            assert _db.get_personnel(conn, jones)["active"] == 1
+            assert _db.get_weapon(conn, r2)["assigned_personnel_id"] == jones
+            _db.turn_in_weapon_card(conn, r4, jones)
+            await _press(app, pilot, "toggle")
+            assert _db.get_personnel(conn, jones)["active"] == 0
+            with pytest.raises(_db.OutdatedError):
+                _db.issue_weapon_card(conn, r4, jones, "2026-12-02")
+
+            # In 1.10.0 it was allowed. Those people can only turn cards in.
+            _db.set_personnel_active(conn, jones, True)
+            _db.issue_weapon_card(conn, r4, jones, "2026-12-02")
+            _db.issue_weapon_card(conn, r1, jones, "2026-12-04")
+            conn.execute("UPDATE personnel SET active = 0 WHERE id = ?", (jones,))
+            conn.commit()
+            await _press(app, pilot, "show_inactive")
+            assert screen.query_one("#issue_card", Button).disabled
+            assert screen.query_one("#inactive_table", DataTable).get_row(str(jones))[4] == "R1, R4"
+
+            # Merging moves cards; if both have one for a weapon, one is left.
+            _db.issue_weapon_card(conn, r4, smith, "2026-12-03")
             _db.merge_personnel(conn, jones, smith)
-            assert cards()[0] == (smith, "2026-12-01")
+            assert cards() == {(r4, smith): "2026-12-03", (r1, smith): "2026-12-04"}
 
 
 def test_printers_screen():
