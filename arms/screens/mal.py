@@ -12,6 +12,7 @@ when. That's separate from the assignment, because someone can still have the
 card of a weapon that has been reassigned. It stays recorded until turned in.
 
 PrintMALModal prints the whole list, or saves it as a PDF to print later.
+PrintCardLogModal prints blank pages to log cards on by hand.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Footer, Header, Input, Label, Select, Static
 
-from arms import db
+from arms import card_log, db
 from arms.button import Button
 from arms.mal_report import TITLE, build_mal_pdf, card_holder, card_issued
 from arms.screens.armorers import ConfirmModal
@@ -142,6 +143,20 @@ class PrintMALModal(PrintModal):
         return build_mal_pdf(self.app.conn)
 
 
+class PrintCardLogModal(PrintModal):
+    heading = "Print a blank weapons card log, to write in by hand"
+    job_title = card_log.TITLE
+    short_name = "Card Log"
+    sides = "one-sided"
+
+    def compose_options(self) -> ComposeResult:
+        with Horizontal(classes="field-row"):
+            yield from self.compose_copies()
+
+    def build_pdf(self) -> bytes:
+        return card_log.build_pdf()
+
+
 class MALScreen(Screen):
     BINDINGS = [("escape", "go_back", "Back")]
 
@@ -159,10 +174,11 @@ class MALScreen(Screen):
             )
             yield FilterInput("mal_table", "Filter by stock #, serial, name, or 'not issued'...")
             yield CheckableDataTable(id="mal_table", cursor_type="row")
-            with Horizontal(classes="actions"):
+            with Horizontal(classes="actions compact"):
                 yield Button("&Assign", id="assign", variant="primary")
                 yield Button("&Unassign", id="unassign")
                 yield Button("&Print / PDF...", id="print_mal")
+                yield Button("Card &Log...", id="card_log")
             # Second row: more than these run off an 80-column terminal.
             with Horizontal(classes="actions"):
                 yield Button("&Issue Card", id="issue_card")
@@ -230,6 +246,9 @@ class MALScreen(Screen):
             return
         if button_id == "print_mal":
             self.app.push_screen(PrintMALModal())
+            return
+        if button_id == "card_log":
+            self.app.push_screen(PrintCardLogModal())
             return
         weapons = self._selected_weapons()
         if not weapons:

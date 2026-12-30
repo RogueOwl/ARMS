@@ -371,7 +371,9 @@ all see the same records, once they're in the `arms` group (see "Data").
   If a weapon is reassigned while its card is out, the list keeps showing who
   has the card until it's turned in. Type `not issued` in the filter to find
   the assigned weapons whose card hasn't been issued. Printing cards on the
-  DA 3749s screen doesn't mark them as issued.
+  DA 3749s screen doesn't mark them as issued. **Card Log...** prints blank
+  log pages for the paper trail, filled in by hand: stock number, serial, optic
+  serial, name, signature, date signed, and the armorer's initials at turn-in.
   **Print / PDF...** on that screen prints the whole list, or saves it as a
   PDF to print later. Weapons are grouped by name and listed by stock
   number, with serial, optic type and serial, assigned person, and
@@ -506,6 +508,7 @@ The codebase is organized as:
 - `arms/da2062.py` - the DA Form 2062 hand receipt, also used for inventories
 - `arms/da3749.py` - the DA Form 3749 weapons card
 - `arms/sf701.py`, `arms/sf702.py` - the SF 701 and SF 702 security checklists
+- `arms/card_log.py` - the blank weapons card log
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer
 - `arms/printing.py` - printing and printer setup through CUPS

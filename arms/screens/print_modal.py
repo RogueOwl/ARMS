@@ -57,9 +57,19 @@ class PrintModal(ModalScreen[bool]):
         return ""
 
     def copies(self) -> int:
-        """How many to print. Raises ValueError, with a message to show, if
-        what's typed won't do."""
+        """How many to print: 1, unless compose_options() includes
+        compose_copies(). Raises ValueError, with a message to show, if what's
+        typed won't do."""
+        for field in self.query("#copies").results(Input):
+            copies = int(field.value or 0)
+            if copies < 1:
+                raise ValueError("Enter how many copies to print, from 1 to 99.")
+            return copies
         return 1
+
+    def compose_copies(self) -> ComposeResult:
+        yield Label("Copies:")
+        yield Input("1", id="copies", restrict="[0-9]*", max_length=2)
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="form-box tight"):
@@ -136,6 +146,8 @@ class PrintModal(ModalScreen[bool]):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "pdf_path" and not self.query_one("#save_pdf", Button).disabled:
             self._save_pdf()
+        elif event.input.id == "copies":
+            self.query_one("#print", Button).press()
 
     def _set_busy(self, busy: bool) -> None:
         for button in self.query(Button):

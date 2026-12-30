@@ -1920,6 +1920,46 @@ async def _run_print_mal(cups: Path):
                 assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
 
 
+def test_card_log(tmp_path):
+    """Print blank weapons card logs from the MAL, on an 80x24 terminal."""
+    from arms import card_log
+
+    cups = tmp_path / "cups"
+    cups.mkdir()
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            await _press(app, pilot, "mal")
+            screen = app.screen
+            await _press(app, pilot, "card_log")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            for button in app.screen.query(Button):
+                assert app.screen.region.contains_region(button.region), f"{button.id} is off screen"
+            app.screen.query_one("#copies", Input).value = "0"
+            await _press(app, pilot, "print")
+            assert "how many copies" in str(app.screen.query_one("#print_error", Label).render())
+            app.screen.query_one("#copies", Input).value = "3"
+            await _press(app, pilot, "print")
+            for _ in range(100):
+                if app.screen is screen:
+                    break
+                await asyncio.sleep(0.05)
+            assert app.screen is screen, "printing should close the dialog"
+            args = (cups / "args").read_text()
+            assert "-n 3" in args and "sides=one-sided" in args
+            data = (cups / "job.pdf").read_bytes()
+            assert data == card_log.build_pdf()
+            for title in (b"Stock #", b"Serial", b"Optic Serial", b"Name", b"Signature", b"Date Signed", b"Turn-In"):
+                assert b"(" + title + b")" in data
+
+    with _redirected_banner_path(), _fake_cups(cups):
+        asyncio.run(run())
+
+
 def test_weapons_cards_on_mal():
     with _redirected_banner_path():
         asyncio.run(_run_weapons_cards_on_mal())
