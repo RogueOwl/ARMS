@@ -8,7 +8,7 @@ from textual.containers import Grid, Vertical
 from textual.screen import Screen
 from textual.widgets import Footer, Header, Static
 
-from arms import db, system
+from arms import compliance, db, documents, publications, system
 from arms.button import Button
 
 
@@ -93,13 +93,27 @@ class DashboardScreen(Screen):
         total = in_room + signed_out + in_maint
         user = self.app.current_user["username"] if self.app.current_user else "?"
         count = db.count_overdue_signouts(conn)
+        checks = self._count_overdue_checks()
+        overdue = ""
+        if count and checks:
+            overdue = f"Overdue: {count} sign-out{'s' * (count > 1)}, {checks} check{'s' * (checks > 1)}"
+        elif count or checks:
+            overdue = f"Overdue sign-outs: {count}" if count else f"Overdue checks: {checks}"
         # On the first line, not one of its own: the menu just fits 80x24.
-        overdue = f"  |  [b $error]Overdue sign-outs: {count}[/]" if count else ""
+        overdue = f"  |  [b $error]{overdue}[/]" if overdue else ""
         self.query_one("#summary", Static).update(
             f"Logged in as [b]{user}[/b]{overdue}\n"
             f"Total weapons: {total}  |  In arms room: {in_room}  |  "
             f"Signed out: {signed_out}  |  In maintenance: {in_maint}"
         )
+
+    def _count_overdue_checks(self) -> int:
+        """Of the compliance checklist, if it can be opened."""
+        folder = documents.documents_dir(self.app.db_path, publications.FOLDER)
+        try:
+            return compliance.unlock(folder).count_overdue(self.app.conn)
+        except compliance.Locked:
+            return 0
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id

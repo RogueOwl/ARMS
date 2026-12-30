@@ -5640,7 +5640,7 @@ def test_compliance_screen(monkeypatch, tmp_path):
             app.screen.query_one("#note", Input).value = "Later"
             await key("escape")
             assert app.screen is screen
-            assert [row[2:] for row in rows()] == [["[b]NO-GO[/b]", "Limescale \\[b]"], ["GO", ""], ["", "Later"]]
+            assert [row[2:] for row in rows()] == [["[b]NO-GO[/b]", "", "Limescale \\[b]"], ["GO", "", ""], ["", "", "Later"]]
             assert screen.query_one("#compliance_table", DataTable).cursor_row == 2
             await press("show")
             assert [row[0] for row in rows()] == ["2.1"]
@@ -5681,6 +5681,142 @@ def test_compliance_screen(monkeypatch, tmp_path):
             await press("confirm")
             assert _db.list_compliance_marks(app.conn) == {}
             assert "3 to do" in text_of("#compliance_status")
+
+    with _redirected_banner_path():
+        asyncio.run(run())
+
+
+def test_compliance_due_dates(monkeypatch, tmp_path):
+    """Checks on a schedule are to do again once they're overdue."""
+    from arms import compliance
+    from arms.compliance import Mark
+    from arms.screens.compliance import ItemScreen
+
+    assert compliance.add_months("2026-01-31", 1) == "2026-02-28"
+    assert compliance.add_months("2023-11-30", 3) == "2024-02-29"
+    assert compliance.add_months("2026-12-15", 60) == "2031-12-15"
+    assert compliance.add_months("2026-06-30", 6) == "2026-12-30"
+
+    monkeypatch.delenv("ARMS_DEDICATED", raising=False)
+    data, folder = _made_up_checklist(tmp_path, monkeypatch)
+    data["sections"][0]["items"][0]["every"] = 1
+    data["sections"][1]["items"][0]["every"] = 6
+    compliance.write(folder, data, compliance.DATA)
+    today = ["2026-03-10"]
+    monkeypatch.setattr(_db, "now_str", lambda: today[0])
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24), notifications=True) as pilot:
+
+            async def press(button_id):
+                await _press(app, pilot, button_id)
+                await pilot.pause()
+
+            async def key(*keys):
+                await pilot.press(*keys)
+                await pilot.pause()
+                await pilot.pause()
+
+            def text_of(selector):
+                return str(app.screen.query_one(selector).render())
+
+            def results():
+                table = app.screen.query_one("#compliance_table", DataTable)
+                return [[str(cell) for cell in table.get_row_at(i)][2:4] for i in range(table.row_count)]
+
+            def mark_of(item):
+                return checklist.marks(app.conn).get(item.id)
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            app.current_user = {**dict(app.current_user), "username": "a-long-username"}
+            app.screen._refresh_summary()
+            await pilot.pause()
+            assert "Overdue" not in text_of("#summary"), "never checked isn't overdue"
+            checklist = compliance.unlock(folder)
+            kettle, leaves, cups = checklist.items
+
+            await press("compliance")
+            await key("enter")
+            assert isinstance(app.screen, ItemScreen)
+            _buttons_on_screen(app)
+            done = app.screen.query_one("#done", Input)
+            assert done.display and done.value == "2026-03-10"
+            for wrong in ("2026-03-11", "yesterday", ""):
+                done.value = wrong
+                await key("alt+g")
+                assert mark_of(kettle) is None and app.focused is done
+            done.value = "2026-02-10"
+            await key("enter")
+            assert mark_of(kettle) is None and app.focused.id == "mark_go"
+            await key("alt+g")
+            assert mark_of(kettle).done == "2026-02-10"
+            assert not done.display, "the next one isn't on a schedule"
+            await key("alt+g", "alt+g", "escape")
+            assert results() == [["GO", "2026-03-10"], ["GO", ""], ["GO", "2026-09-10"]]
+
+            # Due today isn't overdue, but the next day it is.
+            await press("back")
+            assert "Overdue" not in text_of("#summary")
+            today[0] = "2026-03-11"
+            await press("compliance")
+            assert results()[0] == ["[b]OVERDUE[/b]", "2026-03-10"]
+            assert "2 GO, 0 NO-GO, 0 N/A, 1 to do (1 overdue)" in text_of("#compliance_status")
+            await press("show")
+            assert len(results()) == 1
+            await press("back")
+            assert "Overdue checks: 1" in text_of("#summary")
+
+            # With overdue sign-outs as well, it still fits on one line.
+            person = _db.create_personnel(app.conn, "Smith")
+            for number in range(12):
+                weapon = _db.create_weapon(app.conn, "R1", f"W{number}", "M4")
+                _db.open_signout(app.conn, weapon, person, 1, "2026-01-01", "2026-01-02", "", "")
+            app.screen._refresh_summary()
+            await pilot.pause()
+            assert "Overdue: 12 sign-outs, 1 check" in text_of("#summary")
+            # The totals below it take two lines at this width.
+            assert app.screen.query_one("#summary").content_size.height == 3
+            _buttons_on_screen(app)
+
+            # A changed note doesn't renew it. Doing it again does.
+            await press("compliance")
+            await key("enter")
+            assert "OVERDUE" in text_of("#compliance_heading")
+            app.screen.query_one("#note", Input).value = "Ask Bob"
+            app.screen.query_one("#done", Input).value = "2026-03-01"
+            await key("alt+x")
+            assert any("Only GO" in notification.message for notification in app._notifications)
+            assert mark_of(kettle).done == "2026-02-10" and mark_of(kettle).note == "Ask Bob"
+            await key("alt+v", "alt+g", "escape")
+            assert results()[0] == ["GO", "2026-04-11"]
+
+            # What has to be fixed, or doesn't apply, isn't due.
+            await key("alt+b")
+            today[0] = "2030-01-01"
+            checklist.set_mark(app.conn, cups, Mark("NO-GO", done="2026-03-10"))
+            checklist.set_mark(app.conn, kettle, Mark("N/A", done="2026-03-10"))
+            assert checklist.count_overdue(app.conn) == 0
+            # Results from before 'done' was added count from the day they were marked.
+            checklist.set_mark(app.conn, kettle, Mark("GO", by="alice", at="2026-03-10"))
+            assert compliance.due(kettle, mark_of(kettle)) == "2026-04-10"
+
+            # Starting over keeps the dates.
+            await press("compliance")
+            await press("start_over")
+            await press("confirm")
+            assert "0 GO, 0 NO-GO, 0 N/A, 3 to do (2 overdue)" in text_of("#compliance_status")
+            assert [mark_of(item) for item in (kettle, leaves, cups)] == [
+                Mark(done="2026-03-10"), None, Mark(done="2026-03-10")
+            ]  # fmt: skip
+            await key("enter", "alt+l", "escape")
+            assert mark_of(kettle) is None, "Clear takes the date as well"
+
+            await press("back")
+            next(folder.glob("AR 190-13*")).unlink()
+            app.screen._refresh_summary()
+            assert "check" not in text_of("#summary"), "not without the documents"
 
     with _redirected_banner_path():
         asyncio.run(run())

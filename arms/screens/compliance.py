@@ -118,7 +118,7 @@ class ComplianceScreen(_Protected):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#compliance_table", DataTable).add_columns("No.", "Check", "Result", "Note")
+        self.query_one("#compliance_table", DataTable).add_columns("No.", "Check", "Result", "Due", "Note")
         self._reload()
         if self.query_one("#compliance_body").display:
             self.query_one("#compliance_table").focus()
@@ -153,22 +153,26 @@ class ComplianceScreen(_Protected):
         shown = _SHOWN[self._shown]
         rows = []
         counts = dict.fromkeys(("", *compliance.RESULTS), 0)
+        overdue_count = 0
         for item in checklist.items:
             mark = marks.get(item.id, Mark())
-            counts[mark.result] += 1
-            if (shown == "To do" and mark.result) or (shown == "NO-GO" and mark.result != "NO-GO"):
+            overdue = compliance.is_overdue(item, mark)
+            overdue_count += overdue
+            counts["" if overdue else mark.result] += 1
+            if (shown == "To do" and mark.result and not overdue) or (shown == "NO-GO" and mark.result != "NO-GO"):
                 continue
             title = escape(item.title) + (" [b](NOW)[/b]" if item.now else "")
-            result = f"[b]{mark.result}[/b]" if mark.result == "NO-GO" else mark.result
+            result = "OVERDUE" if overdue else mark.result
+            result = f"[b]{result}[/b]" if result in ("NO-GO", "OVERDUE") else result
             search = f"{item.number} {item.title} {item.section} {item.check} {mark.note}"
-            rows.append(((_Number(item.number), title, result, escape(mark.note)), item.id, search))
+            rows.append(((_Number(item.number), title, result, compliance.due(item, mark), escape(mark.note)), item.id, search))
         table.load_rows(rows)
         if self._current in table.rows:
             table.move_cursor(row=table.get_row_index(self._current))
         self._current = ""
         self.query_one("#compliance_status", Label).update(
             f"{len(checklist.items)} checks: {counts['GO']} GO, {counts['NO-GO']} NO-GO, {counts['N/A']} N/A, "
-            f"{counts['']} to do. If one marked NOW fails, fix it or guard the room before you leave."
+            f"{counts['']} to do{f' ({overdue_count} overdue)' if overdue_count else ''}. If one marked NOW fails, fix it or guard the room before you leave."
         )
 
     def _row_key(self, row: int) -> str:
@@ -203,7 +207,10 @@ class ComplianceScreen(_Protected):
                 titles = [guide["title"] for guide in checklist.guides]
                 self.app.push_screen(PickModal("Guides", titles), self._open_guide)
         elif button_id == "start_over":
-            message = "Start over? This clears every result and note, for all armorers. It can't be undone."
+            message = (
+                "Start over? This clears every result and note, for all armorers. It can't be undone. "
+                "The dates that checks were last done are kept, so they're still due on time."
+            )
             self.app.push_screen(ConfirmModal(message, "C&lear All"), self._start_over)
 
     def _open_guide(self, index: int | None) -> None:
@@ -211,8 +218,8 @@ class ComplianceScreen(_Protected):
             self.app.push_screen(GuideScreen(index))
 
     def _start_over(self, confirmed: bool | None) -> None:
-        if confirmed and self.checklist():
-            db.clear_compliance_marks(self.app.conn)
+        if confirmed and (checklist := self.checklist()):
+            checklist.start_over(self.app.conn)
             self._reload()
 
 
@@ -276,6 +283,7 @@ class ItemScreen(_TextScreen):
         self.index = index
         self.viewed = viewed  # told which one is shown
         self._saved_note = ""
+        self._start_date = ""  # what the date was filled in with
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -283,6 +291,8 @@ class ItemScreen(_TextScreen):
             yield from self.text_area()
             with Horizontal(classes="compact", id="compliance_note"):
                 yield Input(placeholder="Note", id="note", max_length=compliance.MAX_NOTE)
+                yield Label("Done:", id="done_label")
+                yield Input(id="done", max_length=10)
                 yield Button("Pre&vious", id="previous")
                 yield Button("Ne&xt", id="next")
             with Horizontal(classes="compact", id="compliance_marks"):
@@ -310,14 +320,24 @@ class ItemScreen(_TextScreen):
         mark = checklist.marks(self.app.conn).get(item.id, Mark())
         self._saved_note = mark.note
         self.query_one("#note", Input).value = mark.note
+        # GO saves this date. It's today's even if there's one already, which
+        # is shown above: pressing GO again means that it was done again.
+        self._start_date = db.now_str()
+        self.query_one("#done", Input).value = self._start_date
+        self.query_one("#done").display = self.query_one("#done_label").display = bool(item.every)
         self.query_one("#previous").disabled = self.index == 0
         self.query_one("#next").disabled = self.index == len(self.order) - 1
-        result = f"{mark.result or 'Not checked'}{f' ({mark.by}, {mark.at})' if mark.by else ''}"
+        overdue = compliance.is_overdue(item, mark)
+        result = f"{'OVERDUE' if overdue else mark.result or 'Not checked'}{f' ({mark.by}, {mark.at})' if mark.by else ''}"
         title = Text(f"{item.number} {item.title}", style="bold")
         parts = [title, Text(item.check + "\n")]
         if item.now:
             parts.append(Text("NOW: if this fails, fix it or guard the room before you leave.\n", style="bold"))
         parts.append(Text("When: " + item.when + (f"  |  Applies to: {item.applies}" if item.applies else "")))
+        if done := compliance.last_done(item, mark):
+            due = compliance.due(item, mark)
+            line = f"Last done: {done}" + (f"  |  {'OVERDUE since' if overdue else 'Due again'}: {due}" if due else "")
+            parts.append(Text(line, style="bold" if overdue else ""))
         parts.append(Text("\nRegulation", style="bold"))
         parts += [Text(checklist.describe(reference)) for reference in item.references]
         parts += [Text("\nHow to fix it", style="bold"), _list(checklist, item.fix)]
@@ -332,16 +352,29 @@ class ItemScreen(_TextScreen):
     def _save(self, result: str | None = None) -> bool:
         """Without a result, only a note that was changed."""
         note = self.query_one("#note", Input).value.strip()
+        typed = self.query_one("#done", Input).value
+        if result is None and typed != self._start_date:
+            self.notify("The date you changed wasn't saved. Only GO saves it.", severity="warning")
         if result is None and note == self._saved_note:
             return True
         checklist = self.checklist()
         if checklist is None:
             return False
         item = self._item(checklist)
+        mark = checklist.marks(self.app.conn).get(item.id, Mark())
+        done = compliance.last_done(item, mark)
         if result is None:
-            result = checklist.marks(self.app.conn).get(item.id, Mark()).result
+            result = mark.result
+        elif result == "GO" and item.every:
+            done = db.parse_date(typed) or ""
+            if not done or done > db.now_str():
+                self.notify("Enter the day it was done as YYYY-MM-DD, not later than today.", severity="error")
+                self.query_one("#done").focus()
+                return False
+        elif not result:
+            done = ""  # Clear
         user = self.app.current_user["username"]
-        checklist.set_mark(self.app.conn, item, Mark(result, note, user, db.now_str()))
+        checklist.set_mark(self.app.conn, item, Mark(result, note, user, db.now_str(), done))
         self._saved_note = note
         return True
 
@@ -351,7 +384,9 @@ class ItemScreen(_TextScreen):
         self._show()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
-        if self._save():
+        if event.input.id == "done":
+            self.query_one("#mark_go").focus()
+        elif self._save():
             self._show()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

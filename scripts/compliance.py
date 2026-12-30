@@ -13,6 +13,9 @@ A reference is {190-11|3-8d(1)|25|words from there}: publication, paragraph,
 page of the PDF, and words that `check` must find in that paragraph on that
 page. {#Title} stands for the number of the check with that title. Changing a
 title loses the results saved for that check.
+
+A check's "every" is the number of months until it's due again. Without one it
+isn't on a schedule, as for those done daily, weekly or when something happens.
 """
 
 from __future__ import annotations
@@ -73,6 +76,11 @@ def check(data: dict, folder: Path) -> list[str]:
     problems += [f"No check is called {title!r}" for title in re.findall(r"\{#([^{}]+)\}", source) if title not in titles]
     if len(titles) != len(checklist.items):
         problems.append("Two checks have the same title")
+    problems += [
+        f"{item.title}: \"every\" must be a number of months"
+        for item in checklist.items
+        if type(item.every) is not int or item.every < 0
+    ]
     texts: dict[str, list] = {}
     for reference in checklist.references(_strings(data)):
         name = checklist.describe(reference)

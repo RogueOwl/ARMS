@@ -476,6 +476,13 @@ all see the same records, once they're in the `arms` group (see "Data").
   **Start Over** clears all results for the next inspection. It doesn't replace
   an inspection by your physical security office, or local requirements.
 
+  Checks that have to be repeated every month or less often also have a
+  **Done** date, today unless you change it, which GO saves. The list shows when
+  each is due again, counted from that date. Once that day has passed, the check
+  is OVERDUE and back under "To do", and the Dashboard shows how many there are.
+  Daily and weekly checks have no due date. Start Over keeps the dates; **Clear**
+  removes one check's.
+
   The checklist only opens while Publications has the original PDFs of AR
   190-11 (17 January 2019) and AR 190-13 (15 April 2026), under any name. Any
   other edition or a changed copy doesn't work. ARMS ships the checklist

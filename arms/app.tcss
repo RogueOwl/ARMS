@@ -266,6 +266,11 @@ Input.filter {
     height: auto;
 }
 
+/* So that the Due column fits in 80 columns. */
+#compliance_panel {
+    padding: 0 1;
+}
+
 /* All the room that the rest leaves. */
 #compliance_body {
     height: 1fr;
@@ -297,6 +302,15 @@ Input.filter {
 
 #compliance_note Input {
     width: 1fr;
+}
+
+/* Level with the text inside the boxes' borders. */
+#done_label {
+    margin: 1 1 0 1;
+}
+
+#compliance_note #done {
+    width: 16;
 }
 
 #compliance_note Button, #compliance_marks Button {

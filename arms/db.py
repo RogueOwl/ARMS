@@ -1006,6 +1006,7 @@ def delete_compliance_mark(conn, item: str) -> None:
     conn.commit()
 
 
-def clear_compliance_marks(conn) -> None:
-    conn.execute("DELETE FROM compliance_marks")
-    conn.commit()
+def replace_compliance_marks(conn, marks: dict[str, bytes]) -> None:
+    with conn:
+        conn.execute("DELETE FROM compliance_marks")
+        conn.executemany("INSERT INTO compliance_marks VALUES (?, ?)", marks.items())

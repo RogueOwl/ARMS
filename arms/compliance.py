@@ -12,6 +12,7 @@ documentation. scripts/compliance.py is for changing it.
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import hmac
 import json
@@ -19,6 +20,7 @@ import re
 import secrets
 import zlib
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from arms import db, documents
@@ -157,6 +159,7 @@ class Item:
     title: str
     check: str
     when: str
+    every: int  # months until it's due again, or 0 if it isn't on a schedule
     applies: str
     now: bool  # to be fixed before leaving the room
     references: tuple[Reference, ...]
@@ -169,11 +172,40 @@ class Mark:
     note: str = ""
     by: str = ""
     at: str = ""
+    done: str = ""  # when it was last done, for a check on a schedule
+
+
+def add_months(day: str, months: int) -> str:
+    """The same day of a later month, or that month's last one."""
+    start = date.fromisoformat(day)
+    years, month = divmod(start.month - 1 + months, 12)
+    year = start.year + years
+    return date(year, month + 1, min(start.day, calendar.monthrange(year, month + 1)[1])).isoformat()
+
+
+def last_done(item: Item, mark: Mark) -> str:
+    if not item.every:
+        return ""
+    # Results from before ARMS asked for the date only have the day they were marked.
+    return mark.done or (mark.at if mark.result == "GO" else "")
+
+
+def due(item: Item, mark: Mark) -> str:
+    """When it has to be done again. Not for a NO-GO, which is to be fixed
+    now, nor for one that doesn't apply."""
+    done = last_done(item, mark)
+    return add_months(done, item.every) if done and mark.result in ("GO", "") else ""
+
+
+def is_overdue(item: Item, mark: Mark) -> bool:
+    """Due today isn't overdue, as with sign-outs."""
+    return "" < due(item, mark) < db.now_str()
 
 
 class Checklist:
     def __init__(self, key: bytes, data: dict) -> None:
         self._key = key
+        self._marks: dict[str, tuple[bytes, Mark]] = {}  # decrypting is slow, so only once
         self.publications: dict[str, list] = data["publications"]  # key: [name, size, checksum]
         self.guides: list[dict] = data["guides"]
         self.items: list[Item] = []
@@ -188,6 +220,7 @@ class Checklist:
                         title=item["title"],
                         check=item["check"],
                         when=item["when"],
+                        every=item.get("every", 0),
                         applies=item["applies"],
                         now=item["now"],
                         references=tuple(self.references(" ".join(item["references"]))),
@@ -216,22 +249,48 @@ class Checklist:
 
     # -- results --
 
-    def marks(self, conn) -> dict[str, Mark]:
+    def marks(self, conn, items: list[Item] | None = None) -> dict[str, Mark]:
+        """By item id; of all items unless given some."""
+        stored = db.list_compliance_marks(conn)
         marks = {}
-        for item, sealed in db.list_compliance_marks(conn).items():
-            try:
-                marks[item] = Mark(**json.loads(unseal(self._key, sealed, f"mark {item}")))
-            except (ValueError, TypeError):
-                continue  # made with earlier editions of the documents, or damaged: not checked
+        for item in self.items if items is None else items:
+            sealed = stored.get(item.id)
+            if sealed is None:
+                continue
+            if item.id not in self._marks or self._marks[item.id][0] != sealed:
+                try:
+                    mark = Mark(**json.loads(unseal(self._key, sealed, f"mark {item.id}")))
+                except (ValueError, TypeError):
+                    continue  # made with earlier editions of the documents, or damaged: not checked
+                self._marks[item.id] = (sealed, mark)
+            marks[item.id] = self._marks[item.id][1]
         return marks
 
-    def set_mark(self, conn, item: Item, mark: Mark) -> None:
-        if not mark.result and not mark.note:
-            db.delete_compliance_mark(conn, item.id)
-            return
+    def count_overdue(self, conn) -> int:
+        items = [item for item in self.items if item.every]
+        marks = self.marks(conn, items)
+        return sum(is_overdue(item, marks.get(item.id, Mark())) for item in items)
+
+    def _seal_mark(self, item: Item, mark: Mark) -> bytes:
         data = json.dumps(vars(mark), ensure_ascii=False).encode()
         data += b" " * (-len(data) % _MARK_SIZE)
-        db.set_compliance_mark(conn, item.id, seal(self._key, data, f"mark {item.id}"))
+        return seal(self._key, data, f"mark {item.id}")
+
+    def set_mark(self, conn, item: Item, mark: Mark) -> None:
+        if mark.result or mark.note or mark.done:
+            db.set_compliance_mark(conn, item.id, self._seal_mark(item, mark))
+        else:
+            db.delete_compliance_mark(conn, item.id)
+
+    def start_over(self, conn) -> None:
+        """Clear the results and notes, but not when things were last done:
+        a new inspection doesn't change when they're due."""
+        marks = self.marks(conn)
+        kept = {}
+        for item in self.items:
+            if done := last_done(item, marks.get(item.id, Mark())):
+                kept[item.id] = self._seal_mark(item, Mark(done=done))
+        db.replace_compliance_marks(conn, kept)
 
 
 _opened: tuple[bytes, Checklist] | None = None
