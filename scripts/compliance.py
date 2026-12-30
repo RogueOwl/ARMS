@@ -16,6 +16,7 @@ title loses the results saved for that check.
 
 A check's "every" is the number of months until it's due again. Without one it
 isn't on a schedule, as for those done daily, weekly or when something happens.
+A guide with "print": true can be printed after the shortcomings.
 """
 
 from __future__ import annotations

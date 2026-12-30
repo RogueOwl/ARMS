@@ -41,6 +41,7 @@ class PrintModal(ModalScreen[bool]):
     can_print = True  # False keeps Print off, leaving only saving
 
     def build_pdf(self) -> bytes:
+        """May raise ValueError, with a message to show."""
         raise NotImplementedError
 
     def print_pdf(self) -> bytes:
@@ -154,13 +155,13 @@ class PrintModal(ModalScreen[bool]):
             button.disabled = busy
 
     async def _print(self, printer: str, copies: int, page_ranges: str) -> None:
-        data = self.print_pdf()
         sides = self._sides()
         try:
+            data = self.print_pdf()
             await asyncio.to_thread(
                 printing.print_pdf, data, printer, self.job_title, sides, page_ranges, copies
             )
-        except printing.PrintError as exc:
+        except (printing.PrintError, ValueError) as exc:
             self.query_one("#print_error", Label).update(str(exc))
             self._set_busy(False)
             return
@@ -178,7 +179,12 @@ class PrintModal(ModalScreen[bool]):
         if not stem or field.value == self._suggested_path:
             stem = _default_stem(self.short_name)
         # Built here, because the database can't be used from another thread.
-        self.app.push_screen(UsbPdfModal(self.build_pdf(), stem), self._on_usb_result)
+        try:
+            data = self.build_pdf()
+        except ValueError as exc:
+            self.query_one("#print_error", Label).update(str(exc))
+            return
+        self.app.push_screen(UsbPdfModal(data, stem), self._on_usb_result)
 
     def _on_usb_result(self, saved: bool | None) -> None:
         if saved:

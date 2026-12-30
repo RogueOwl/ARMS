@@ -237,9 +237,12 @@ class Checklist:
     def describe(self, reference: Reference) -> str:
         return f"{self.publications[reference.publication][0]}, {reference.paragraph}, p. {reference.page}"
 
-    def text(self, text: str) -> str:
-        """A text with its references written out."""
-        text = _ITEM.sub(lambda match: self._numbers[match[1]], text)
+    def text(self, text: str, titles: bool = False) -> str:
+        """A text with its references written out. titles: name other checks
+        as well as giving their number, for where they can't be looked up."""
+        text = _ITEM.sub(
+            lambda match: f'{self._numbers[match[1]]} "{match[1]}"' if titles else self._numbers[match[1]], text
+        )
         return _REFERENCE.sub(lambda match: f"[{self.describe(self.references(match[0])[0])}]", text)
 
     def find_publication(self, folder: Path, reference: Reference) -> Path | None:

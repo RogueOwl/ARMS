@@ -20,14 +20,16 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.screen import ModalScreen, Screen
-from textual.widgets import DataTable, Footer, Header, Input, Label, OptionList, Static
+from textual.widgets import DataTable, Footer, Header, Input, Label, OptionList, Static, Switch
 from textual.widgets.option_list import Option
 
-from arms import compliance, db, documents, publications
+from arms import compliance, compliance_report, db, documents, publications
 from arms.button import Button
 from arms.compliance import Checklist, Item, Mark, Reference
 from arms.screens.armorers import ConfirmModal
+from arms.screens.print_modal import PrintModal
 from arms.sortable import FilterInput, SortableDataTable
+from arms.toggle import TextSwitch
 
 _SHOWN = ("All", "To do", "NO-GO")
 
@@ -95,6 +97,39 @@ class PickModal(ModalScreen[int]):
         self.dismiss(-1)
 
 
+class PrintShortcomingsModal(PrintModal):
+    # Neither the print queue nor the file's name says what it is.
+    job_title = "Checklist"
+    short_name = "Checklist"
+    double_sided_setting = "compliance_double_sided"
+    guides_setting = "compliance_print_guides"
+
+    def __init__(self, folder: Path, count: int) -> None:
+        super().__init__()
+        self.folder = folder
+        self.heading = (
+            f"Print {count} shortcoming{'' if count == 1 else 's'}, with how to fix {'it' if count == 1 else 'them'}.\n"
+            "[b]It shows the room's weaknesses[/b], and unlike in ARMS, a saved PDF isn't encrypted. "
+            "Keep it locked up."
+        )
+
+    def compose_options(self) -> ComposeResult:
+        with Horizontal(classes="field-row"):
+            yield Label("Add the guides on shortcomings:")
+            yield TextSwitch(db.get_setting(self.app.conn, self.guides_setting, "on") == "on", id="print_guides")
+
+    def on_switch_changed(self, event: Switch.Changed) -> None:
+        if event.switch.id == "print_guides":
+            db.set_setting(self.app.conn, self.guides_setting, "on" if event.value else "off")
+
+    def build_pdf(self) -> bytes:
+        try:
+            checklist = compliance.unlock(self.folder)
+        except compliance.Locked:
+            raise ValueError("The checklist is locked: a regulation it needs is gone from Publications.") from None
+        return compliance_report.build_pdf(self.app.conn, checklist, self.query_one("#print_guides", Switch).value)
+
+
 class ComplianceScreen(_Protected):
     def __init__(self) -> None:
         super().__init__()
@@ -113,6 +148,7 @@ class ComplianceScreen(_Protected):
                 yield Button("&Open", id="open_item", variant="primary")
                 yield Button("S&how: All", id="show")
                 yield Button("&Guides...", id="guides")
+                yield Button("&Print...", id="print_shortcomings")
                 yield Button("&Start Over", id="start_over", variant="error")
                 yield Button("&Back", id="back")
         yield Footer()
@@ -206,6 +242,13 @@ class ComplianceScreen(_Protected):
             if checklist := self.checklist():
                 titles = [guide["title"] for guide in checklist.guides]
                 self.app.push_screen(PickModal("Guides", titles), self._open_guide)
+        elif button_id == "print_shortcomings":
+            if checklist := self.checklist():
+                count = len(compliance_report.shortcomings(self.app.conn, checklist))
+                if count:
+                    self.app.push_screen(PrintShortcomingsModal(self._folder(), count))
+                else:
+                    self.notify("There's nothing to print: no check is marked NO-GO.")
         elif button_id == "start_over":
             message = (
                 "Start over? This clears every result and note, for all armorers. It can't be undone. "

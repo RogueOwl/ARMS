@@ -478,6 +478,12 @@ all see the same records, once they're in the `arms` group (see "Data").
   **Start Over** clears all results for the next inspection. It doesn't replace
   an inspection by your physical security office, or local requirements.
 
+  **Print...** prints everything marked NO-GO, or saves it as a PDF: what was
+  noted, what's required, where that comes from and how to fix it, with the
+  guides on dealing with shortcomings at the end, unless you turn them off. It
+  also says how many checks are still to do. It lists the room's weaknesses,
+  and a saved PDF isn't encrypted, so keep it locked up.
+
   Checks that have to be repeated every month or less often also have a
   **Done** date, today unless you change it, which GO saves. The list shows when
   each is due again, counted from that date. Once that day has passed, the check
@@ -521,6 +527,7 @@ The codebase is organized as:
 - `arms/da2062.py` - the DA Form 2062 hand receipt, also used for inventories
 - `arms/da3749.py` - the DA Form 3749 weapons card
 - `arms/sf701.py`, `arms/sf702.py` - the SF 701 and SF 702 security checklists
+- `arms/compliance_report.py` - the printed shortcomings from the checklist
 - `arms/card_log.py` - the blank weapons card log
 - `arms/mal_report.py` - the printed MAL's contents and page layout
 - `arms/pdf.py` - minimal PDF writer

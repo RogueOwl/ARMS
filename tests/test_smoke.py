@@ -14,6 +14,7 @@ import contextlib
 import ctypes
 import errno
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -5494,10 +5495,10 @@ def _made_up_checklist(folder: Path, monkeypatch):
             ]},
             {"title": "Cups", "intro": "", "items": [item("Cups counted", [kettle], ["Count them."])]},
         ],
-        "guides": [{"title": "Spills", "blocks": [
+        "guides": [{"title": "Spills", "print": True, "blocks": [
             ["heading", "First"], ["text", f"Mop {kettle}."], ["steps", ["Stop", "Mop"]], ["list", ["Dry"]],
             ["table", [["Spill", "Tool"], ["Small", "Cloth"]]],
-        ]}],
+        ]}, {"title": "Biscuits", "blocks": [["text", "Not about shortcomings."]]}],
     }  # fmt: skip
     compliance.write(publications, data, compliance.DATA)
     return data, publications
@@ -5751,6 +5752,108 @@ def test_signout_warns_without_weapons_card(tmp_path):
             assert _db.get_weapon(conn, weapons[1])["status"] == "signed_out"
 
     with _redirected_banner_path():
+        asyncio.run(run())
+
+
+def _drawn_text(pdf: bytes) -> str:
+    """What arms/pdf.py drew, a line for each piece of text."""
+    found = re.findall(rb"Td \((.*?)\) Tj", pdf)
+    return "\n".join(re.sub(rb"\\(.)", rb"\1", text).decode("cp1252") for text in found)
+
+
+def test_print_shortcomings(monkeypatch, tmp_path):
+    from arms import compliance, compliance_report
+    from arms.compliance import Mark
+    from arms.screens.compliance import ComplianceScreen, PrintShortcomingsModal
+
+    monkeypatch.delenv("ARMS_DEDICATED", raising=False)
+    data, folder = _made_up_checklist(tmp_path, monkeypatch)
+    cups = tmp_path / "cups"
+    cups.mkdir()
+
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24), notifications=True) as pilot:
+
+            async def press(button_id):
+                await _press(app, pilot, button_id)
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                await pilot.pause()
+
+            app.login(_db.get_user_by_username(app.conn, _add_user(app.conn)))
+            await pilot.pause()
+            checklist = compliance.unlock(folder)
+            kettle, leaves, cups_counted = checklist.items
+            await press("compliance")
+            _buttons_on_screen(app)
+            await press("print_shortcomings")
+            assert isinstance(app.screen, ComplianceScreen), "nothing is NO-GO"
+            assert "nothing to print" in list(app._notifications)[-1].message
+
+            checklist.set_mark(app.conn, kettle, Mark("NO-GO", "Limescale (thick) [b]", "alice", "2026-01-02"))
+            checklist.set_mark(app.conn, leaves, Mark("GO", "Secretly damp", "alice", "2026-01-02"))
+            await press("print_shortcomings")
+            screen = app.screen
+            assert isinstance(screen, PrintShortcomingsModal)
+            _buttons_on_screen(app)
+            assert screen.query_one("#print_guides").value, "on until it's turned off"
+            await press("print")
+            assert isinstance(app.screen, ComplianceScreen)
+            text = _drawn_text((cups / "job.pdf").read_bytes())
+            for expected in (
+                "1 of 3 checks is NO-GO. Not in this list: 1 not checked yet.", "1.1 Kettle clean - NO-GO, fix NOW",
+                "About [b] tea.", "Limescale (thick) [b]", "Kettle clean?", "AR 190-11, 1-1a, p. 2",
+                "Descale it [AR 190-11, 1-1a, p. 2].", 'See 2.1 "Cups counted".', "Marked by alice on 2026-01-02",
+                "Guide: Spills", "Mop [AR 190-11, 1-1a, p. 2].", "Cloth", compliance_report.WARNING, "Page 1 of 1",
+            ):  # fmt: skip
+                assert expected in text.split("\n"), expected
+            for unexpected in ("Leaves", "damp", "Biscuits"):
+                assert unexpected not in text
+            # The print queue doesn't say what it is.
+            args = (cups / "args").read_text()
+            assert "Checklist" in args and "hortcoming" not in args
+
+            # Without the guides, which is remembered.
+            await press("print_shortcomings")
+            app.screen.query_one("#print_guides").value = False
+            await pilot.pause()
+            await press("cancel")
+            await press("print_shortcomings")
+            assert not app.screen.query_one("#print_guides").value
+            target = tmp_path / "list.pdf"
+            app.screen.query_one("#pdf_path", Input).value = str(target)
+            await press("save_pdf")
+            text = _drawn_text(target.read_bytes())
+            assert "Descale it" in text and "Spills" not in text
+
+            # Locked while the dialog is open: nothing is printed or saved.
+            await press("print_shortcomings")
+            (cups / "job.pdf").unlink()
+            target.unlink()
+            app.screen.query_one("#pdf_path", Input).value = str(target)
+            document = next(folder.glob("AR 190-13*"))
+            document.rename(tmp_path / "away.pdf")
+            for button in ("print", "save_pdf"):
+                app.screen.query_one("#print_error", Label).update("")
+                await press(button)
+                assert "locked" in str(app.screen.query_one("#print_error").render())
+                assert not (cups / "job.pdf").exists() and not target.exists()
+            (tmp_path / "away.pdf").rename(document)
+
+            # However long it gets, all of it is printed.
+            words = [f"word{number}" for number in range(3000)]
+            data["sections"][1]["items"][0]["fix"] = [" ".join(words)]
+            data["guides"][0]["blocks"][-1][1] += [[f"row{number}", "x " * 200] for number in range(40)]
+            compliance.write(folder, data, compliance.DATA)
+            monkeypatch.setattr(compliance, "_opened", None)
+            checklist = compliance.unlock(folder)
+            checklist.set_mark(app.conn, cups_counted, Mark("NO-GO"))
+            drawn = _drawn_text(compliance_report.build_pdf(app.conn, checklist)).split()
+            assert [word for word in drawn if word.startswith("word")] == words
+            assert [word for word in drawn if word.startswith("row")] == [f"row{number}" for number in range(40)]
+
+    with _redirected_banner_path(), _fake_cups(cups):
         asyncio.run(run())
 
 
