@@ -36,6 +36,8 @@ class SignOutScreen(Screen):
                 yield Input(placeholder="Expected return (optional, YYYY-MM-DD)", id="expected_return")
                 yield Input(placeholder="Condition at sign-out (e.g. serviceable)", id="condition_out")
                 yield Input(placeholder="Notes (optional)", id="notes")
+                # Hidden unless it applies, to save room.
+                yield Label("Warning: no weapons card on record for this weapon.", id="card_warning")
                 yield Label("", id="error", classes="error")
                 with Horizontal(classes="actions"):
                     yield Button("&Sign Out", id="signout", variant="primary")
@@ -118,6 +120,11 @@ class SignOutScreen(Screen):
         if not force and weapon_id == getattr(self, "_mal_weapon_id", object()):
             return
         self._mal_weapon_id = weapon_id
+        self._select_assignee(weapon)
+        # Not left to on_select_changed: the next weapon's assignee may be the same.
+        self._update_card_warning()
+
+    def _select_assignee(self, weapon) -> None:
         select = self.query_one("#personnel", Select)
         personnel_id = weapon["assigned_personnel_id"] if weapon else None
         if personnel_id:
@@ -126,6 +133,23 @@ class SignOutScreen(Screen):
                 select.value = personnel_id
                 return
         select.clear()
+
+    def _update_card_warning(self) -> None:
+        """Only a warning, above the button: a dialog would reset the form
+        when it closes (on_screen_resume), and slow down signing out several."""
+        select = self.query_one("#personnel", Select)
+        typed = self.query_one("#new_personnel", Input).value.strip()
+        weapon = self._selected_weapon()
+        show = False
+        if weapon is not None:
+            if typed:
+                person = self._find_existing_personnel(typed)
+                # While there are suggestions, it may not be a new person.
+                if person or not self.query_one("#personnel_suggestions", OptionList).display:
+                    show = db.lacks_weapon_card(self.app.conn, weapon["id"], person["id"] if person else None)
+            elif not select.is_blank():
+                show = db.lacks_weapon_card(self.app.conn, weapon["id"], select.value)
+        self.query_one("#card_warning", Label).display = show
 
     def _reload_personnel(self) -> None:
         select = self.query_one("#personnel", Select)
@@ -141,6 +165,7 @@ class SignOutScreen(Screen):
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "new_personnel":
             self._update_suggestions(event.value)
+            self._update_card_warning()
 
     def _update_suggestions(self, text: str) -> None:
         """Show existing personnel whose rank/name/section contain every
@@ -229,6 +254,7 @@ class SignOutScreen(Screen):
             # can't end up used if the dropdown gets reset back to blank
             # later without the field being re-typed.
             new_personnel.value = ""
+        self._update_card_warning()
 
     def _do_signout(self) -> None:
         error = self.query_one("#error", Label)
@@ -291,9 +317,15 @@ class SignOutScreen(Screen):
         stock = weapon["stock_number"] or weapon["serial_number"]
         optics = db.describe_signout_optics(db.get_signout(self.app.conn, signout_id)["optics"])
         with_optics = f" with {optics}" if optics else ""
-        self.app.notify(
-            f"Signed out {stock} ({weapon['serial_number']}){with_optics} to {who}.", markup=False
-        )
+        message = f"Signed out {stock} ({weapon['serial_number']}){with_optics} to {who}."
+        # Again, as the one above the button may have been scrolled out of view.
+        if db.lacks_weapon_card(self.app.conn, weapon["id"], personnel_id):
+            self.app.notify(
+                f"{message} ARMS has no record of their weapons card for it.",
+                severity="warning", timeout=15, markup=False,
+            )  # fmt: skip
+        else:
+            self.app.notify(message, markup=False)
         error.update("")
         self.query_one("#new_personnel", Input).value = ""
         self.query_one("#notes", Input).value = ""

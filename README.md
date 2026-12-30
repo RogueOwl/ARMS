@@ -362,7 +362,9 @@ all see the same records, once they're in the `arms` group (see "Data").
   correctly. The sign-out/sign-in date is pre-filled with today but
   editable, for back-dating entries. If you enter an expected return date,
   the Sign In screen shows it and marks the weapon `OVERDUE` once that day
-  has passed, and the Dashboard shows how many are overdue.
+  has passed, and the Dashboard shows how many are overdue. Sign Out warns if
+  the person has no weapons card on record for the weapon, but doesn't stop
+  you. It doesn't if no cards are recorded in ARMS at all.
 - **Maintenance** - open/close service records against a weapon, with a
   description, who performed the work, and resolution notes. The
   opened/closed dates are likewise pre-filled but editable. Both lists -

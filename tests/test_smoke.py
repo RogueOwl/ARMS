@@ -5686,6 +5686,74 @@ def test_compliance_screen(monkeypatch, tmp_path):
         asyncio.run(run())
 
 
+def test_signout_warns_without_weapons_card(tmp_path):
+    async def run():
+        app = ArmsApp(db_path=tmp_path / "arms_test.db")
+        async with app.run_test(size=(80, 24), notifications=True) as pilot:
+            conn = app.conn
+            smith = _db.create_personnel(conn, "Smith", "CPT")
+            jones = _db.create_personnel(conn, "Jones", "SGT")
+            weapons = [_db.create_weapon(conn, f"R{n}", f"W{n}", "M4") for n in range(5)]
+            for weapon in weapons[:2]:
+                _db.assign_personnel(conn, weapon, smith)
+            app.login(_db.get_user_by_username(conn, _add_user(conn)))
+            await pilot.pause()
+            await _press(app, pilot, "signout")
+            await pilot.pause()
+            screen = app.screen
+            table = screen.query_one("#weapons_table", DataTable)
+            select = screen.query_one("#personnel")
+            typed = screen.query_one("#new_personnel", Input)
+
+            def warned():
+                return screen.query_one("#card_warning").display
+
+            async def signout():
+                """Returns the message it shows."""
+                await _press(app, pilot, "signout")
+                await pilot.pause()
+                return list(app._notifications)[-1]
+
+            assert select.value == smith and not warned(), "no cards are recorded at all"
+
+            _db.issue_weapon_card(conn, weapons[0], smith, "2026-01-01")
+            screen.on_screen_resume()
+            await pilot.pause()
+            assert not warned()
+            table.focus()
+            await pilot.press("down")
+            await pilot.pause()
+            assert select.value == smith and warned(), "the same person, but another weapon"
+            await pilot.press("up")
+            await pilot.pause()
+            assert not warned()
+            select.value = jones
+            await pilot.pause()
+            assert warned(), "Smith's card isn't for Jones"
+            select.clear()
+            await pilot.pause()
+            assert not warned(), "nobody is picked"
+            for text, expected in (("smi", False), ("cpt smith", False), ("sgt jones", True), ("PVT New", True)):
+                typed.value = text
+                await pilot.pause()
+                assert warned() == expected, text
+
+            # It never stops a sign-out.
+            message = await signout()
+            assert message.severity == "warning" and "no record of their weapons card" in message.message
+            assert _db.get_weapon(conn, weapons[0])["status"] == "signed_out"
+            _db.issue_weapon_card(conn, weapons[1], smith, "2026-01-01")
+            screen.on_screen_resume()
+            await pilot.pause()
+            assert select.value == smith and not warned()
+            message = await signout()
+            assert message.severity == "information" and "card" not in message.message
+            assert _db.get_weapon(conn, weapons[1])["status"] == "signed_out"
+
+    with _redirected_banner_path():
+        asyncio.run(run())
+
+
 def test_compliance_due_dates(monkeypatch, tmp_path):
     """Checks on a schedule are to do again once they're overdue."""
     from arms import compliance

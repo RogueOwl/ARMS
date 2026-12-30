@@ -533,6 +533,16 @@ def weapon_has_cards(conn, weapon_id: int) -> bool:
     )
 
 
+def lacks_weapon_card(conn, weapon_id: int, personnel_id: int | None) -> bool:
+    """Whether to warn that someone (None: not in ARMS yet) has no card for a
+    weapon. Never if no cards are recorded at all: then they aren't tracked here."""
+    row = conn.execute(
+        "SELECT COUNT(*) AS cards, SUM(weapon_id = ? AND personnel_id = ?) AS theirs FROM weapon_cards",
+        (weapon_id, personnel_id),
+    ).fetchone()
+    return bool(row["cards"]) and not row["theirs"]
+
+
 def list_weapons_with_mal(conn):
     """Every weapon, with who it's assigned to."""
     return conn.execute(

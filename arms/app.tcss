@@ -38,6 +38,11 @@ Screen {
     height: 1;
 }
 
+#card_warning {
+    width: 100%;
+    color: $warning;
+}
+
 /* Print-system and backup messages can run longer than one line. */
 #print_error, #backup_error, #system_error {
     width: 100%;
