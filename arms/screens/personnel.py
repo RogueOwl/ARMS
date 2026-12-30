@@ -248,6 +248,9 @@ class PersonnelScreen(Screen):
                 if unassigned:
                     weapons = "1 weapon" if unassigned == 1 else f"{unassigned} weapons"
                     message += f" Unassigned from {weapons} on the MAL."
+                cards = db.count_weapon_cards(self.app.conn, person["id"])
+                if cards and not self._show_inactive:
+                    message += f" Still has {cards} weapons card{'s' if cards != 1 else ''} to turn in."
                 self.app.notify(message, markup=False)
         elif event.button.id == "show_inactive":
             self._show_inactive = not self._show_inactive

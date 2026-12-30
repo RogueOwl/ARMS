@@ -334,6 +334,7 @@ all see the same records, once they're in the `arms` group (see "Data").
   People you've made inactive are in a separate table, which **Show
   Inactive** swaps to; reactivate them there. Making someone inactive also
   unassigns their weapons on the MAL, and reactivating doesn't undo that.
+  Weapons cards they still have stay on the MAL until turned in.
 - **Armorers** - the people operating ARMS itself. Every sign-out, sign-in,
   and service record is attributed to the logged-in armorer. So that nobody
   works under someone else's name, ARMS logs out after 15 minutes without use,
@@ -363,10 +364,18 @@ all see the same records, once they're in the `arms` group (see "Data").
   there are. The same description/performed-by or resolution applies to all
   of them. With nothing selected, the highlighted row is used. Sign In
   works the same way.
-- **MAL** - the Master Authorization List: who each weapon is assigned to.
+- **MAL** - the Master Authorization List: who each weapon is assigned to, and
+  whether they've been issued its weapons card (DA Form 3749). **Issue Card**
+  records the date, which can be back-dated, and **Turn In Card** clears it.
+  Both can be used on several weapons at once, selected as in Maintenance.
+  If a weapon is reassigned while its card is out, the list keeps showing who
+  has the card until it's turned in. Type `not issued` in the filter to find
+  the assigned weapons whose card hasn't been issued. Printing cards on the
+  DA 3749s screen doesn't mark them as issued.
   **Print / PDF...** on that screen prints the whole list, or saves it as a
   PDF to print later. Weapons are grouped by name and listed by stock
-  number, with serial, optic type and serial, and assigned person. Direct
+  number, with serial, optic type and serial, assigned person, and
+  the date the card was issued. Direct
   printing uses CUPS (the `lp` command, from `cups-client` on
   Debian/Fedora or `cups` on Arch) and offers whichever printers are set
   up there; saving a PDF needs nothing extra. Its **Double-sided** switch

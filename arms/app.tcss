@@ -16,6 +16,11 @@ Screen {
     padding: 1 2;
 }
 
+/* A dialog whose text can be long: scrolls instead of leaving the screen. */
+.dialog {
+    max-height: 100%;
+}
+
 .screen-content {
     width: 100%;
     height: 100%;

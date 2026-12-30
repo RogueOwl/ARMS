@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS weapons (
     status TEXT NOT NULL DEFAULT 'in_arms_room',
     notes TEXT,
     assigned_personnel_id INTEGER REFERENCES personnel(id),
+    card_personnel_id INTEGER REFERENCES personnel(id),
+    card_issued_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -171,6 +173,10 @@ def _migrate_legacy_schema(conn: sqlite3.Connection) -> None:
         if "assigned_personnel_id" not in columns:
             # Nullable, no backfill needed - migrated rows just start unassigned.
             conn.execute("ALTER TABLE weapons ADD COLUMN assigned_personnel_id INTEGER REFERENCES personnel(id)")
+        if "card_personnel_id" not in columns:
+            conn.execute("ALTER TABLE weapons ADD COLUMN card_personnel_id INTEGER REFERENCES personnel(id)")
+        if "card_issued_at" not in columns:
+            conn.execute("ALTER TABLE weapons ADD COLUMN card_issued_at TEXT")
 
     if "users" in tables:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
@@ -309,7 +315,8 @@ def get_personnel(conn, personnel_id: int):
 
 def set_personnel_active(conn, personnel_id: int, active: bool) -> int:
     """Deactivating someone also unassigns their weapons on the MAL.
-    Returns how many were unassigned."""
+    Returns how many were unassigned. Weapons cards they still have stay
+    recorded until they're turned in."""
     with conn:
         conn.execute("UPDATE personnel SET active = ? WHERE id = ?", (1 if active else 0, personnel_id))
         if active:
@@ -339,11 +346,18 @@ def personnel_usage(conn, personnel_id: int) -> tuple[int, int]:
     return signouts, mal
 
 
+def count_weapon_cards(conn, personnel_id: int) -> int:
+    """How many weapons cards this person has."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM weapons WHERE card_personnel_id = ?", (personnel_id,)
+    ).fetchone()[0]
+
+
 def merge_personnel(conn, from_id: int, into_id: int) -> None:
     """Fold duplicate personnel record from_id into into_id: repoint every
-    sign-out and MAL assignment, fill any blank rank/section on into_id from
+    sign-out, MAL assignment and weapons card, fill any blank rank/section on into_id from
     from_id, then delete from_id. One transaction - all or nothing. These
-    are the only two references to personnel; if another table ever gains a
+    are the only three references to personnel; if another table ever gains a
     personnel_id column, repoint it here too."""
     if from_id == into_id:
         raise ValueError("Cannot merge a person into themselves.")
@@ -352,6 +366,9 @@ def merge_personnel(conn, from_id: int, into_id: int) -> None:
         conn.execute(
             "UPDATE weapons SET assigned_personnel_id = ? WHERE assigned_personnel_id = ?",
             (into_id, from_id),
+        )
+        conn.execute(
+            "UPDATE weapons SET card_personnel_id = ? WHERE card_personnel_id = ?", (into_id, from_id)
         )
         conn.execute(
             """UPDATE personnel SET
@@ -438,11 +455,42 @@ def unassign_personnel(conn, weapon_id: int) -> None:
     conn.commit()
 
 
+def issue_weapon_card(conn, weapon_id: int, personnel_id: int, issued_at: str) -> None:
+    """Record that personnel_id was given the weapon's card. Raises
+    OutdatedError unless the weapon is still assigned to them on the MAL and
+    its card isn't out already."""
+    with conn:
+        cur = conn.execute(
+            """UPDATE weapons SET card_personnel_id = :person, card_issued_at = :issued_at
+               WHERE id = :weapon AND assigned_personnel_id = :person AND card_personnel_id IS NULL""",
+            {"person": personnel_id, "issued_at": issued_at, "weapon": weapon_id},
+        )
+        if cur.rowcount == 0:
+            raise OutdatedError
+
+
+def turn_in_weapon_card(conn, weapon_id: int, personnel_id: int) -> None:
+    """Record that personnel_id gave the weapon's card back. Raises
+    OutdatedError if they no longer have it."""
+    with conn:
+        cur = conn.execute(
+            """UPDATE weapons SET card_personnel_id = NULL, card_issued_at = NULL
+               WHERE id = ? AND card_personnel_id = ?""",
+            (weapon_id, personnel_id),
+        )
+        if cur.rowcount == 0:
+            raise OutdatedError
+
+
 def list_weapons_with_mal(conn):
+    """Every weapon, with who it's assigned to (personnel_...) and who has its
+    card (card_...), who can be someone else."""
     return conn.execute(
-        """SELECT w.*, p.full_name AS personnel_name, p.rank AS personnel_rank, p.section AS personnel_section
+        """SELECT w.*, p.full_name AS personnel_name, p.rank AS personnel_rank, p.section AS personnel_section,
+                  c.full_name AS card_name, c.rank AS card_rank, c.section AS card_section
            FROM weapons w
            LEFT JOIN personnel p ON p.id = w.assigned_personnel_id
+           LEFT JOIN personnel c ON c.id = w.card_personnel_id
            ORDER BY w.stock_number, w.serial_number"""
     ).fetchall()
 
